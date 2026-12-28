@@ -2,7 +2,9 @@
 
 Until you do this, Jaskier runs in a **practice realm**: your hero, progress and posts are kept on one device, and the other people in the tavern are scripted characters, labelled as such.
 
-A shared realm needs somewhere to keep everyone's data. Jaskier uses [Supabase](https://supabase.com), which has a free plan and needs no card. Allow about 15 minutes.
+A shared realm needs somewhere to keep everyone's data. Jaskier uses [Supabase](https://supabase.com), which has a free plan.
+
+These steps were tested against Supabase running on a local computer, not yet against a hosted project. If one of them does not match what you see, please open an issue.
 
 ## 1. Create the project
 

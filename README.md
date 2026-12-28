@@ -56,7 +56,7 @@ You need [Node 24 or newer](https://nodejs.org).
 
 ```sh
 npm ci
-npm run catalog   # fetches 176 audio dramas, takes a few minutes
+npm run catalog   # fetches the feeds of 176 audio dramas
 npm run dev       # http://localhost:5173
 ```
 
