@@ -34,7 +34,8 @@ jobs:
         env:
           REALM_URL: ${{ vars.REALM_URL }}
           REALM_KEY: ${{ vars.REALM_KEY }}
-        run: node -e "require('fs').writeFileSync('public/config.json', JSON.stringify({ realm: { url: process.env.REALM_URL, key: process.env.REALM_KEY } }))"
+        run: |
+          node -e "require('fs').writeFileSync('public/config.json', JSON.stringify({ realm: { url: process.env.REALM_URL, key: process.env.REALM_KEY } }))"
       - run: npm run catalog
       - run: npm run build
       - run: node scripts/share-pages.mjs
