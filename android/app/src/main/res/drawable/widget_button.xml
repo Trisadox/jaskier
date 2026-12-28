@@ -1,0 +1,8 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/jaskier_bronze">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/jaskier_gold" />
+        </shape>
+    </item>
+</ripple>

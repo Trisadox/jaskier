@@ -1,0 +1,196 @@
+# Curated shows for the Jaskier quest board.
+# Format:  Title | author hint | tags | curator's note (optional)
+# scripts/resolve-shows.mjs turns this into data/shows.json by looking each one up in the Apple directory.
+# Add a line, run `npm run catalog:resolve`, and the show appears after the next catalogue build.
+
+# --- Horror and the uncanny
+The Magnus Archives | Rusty Quill | horror,supernatural,cosmic-horror,anthology,full-cast,halloween | An archivist records statements of the inexplicable. The statements start to connect. Its sequel, The Magnus Protocol, follows in the same feed.
+The White Vault | Fool and Scholar | horror,found-footage,folk-horror,thriller,full-cast,winter | A repair team is sent to a remote Arctic outpost. Something is under the ice.
+Dark Dice | Fool and Scholar | horror,fantasy,actual-play,full-cast,halloween | Actual play with the sound design of a horror film.
+Old Gods of Appalachia | DeepNerd | horror,folk-horror,historical,anthology,supernatural,halloween | The mountains were never meant to be inhabited.
+The Silt Verses | Eskew | horror,folk-horror,fantasy,full-cast,serial | Two followers of an outlawed river god go on pilgrimage.
+I Am In Eskew | David Ward | horror,surreal,cosmic-horror,monologue,complete,halloween | A man records dispatches from a city that is always raining and never right.
+Malevolent | Harlan Guthrie | horror,cosmic-horror,noir,mystery,serial,halloween | A blind detective shares his body with an entity he cannot see.
+The NoSleep Podcast | Creative Reason | horror,anthology,full-cast,halloween | A huge anthology of modern campfire terrors.
+Knifepoint Horror | Soren Narnia | horror,monologue,anthology,supernatural,halloween | Bare, unadorned voices telling you what happened to them.
+The Black Tapes | Pacific Northwest Stories | horror,mystery,supernatural,found-footage,halloween | A journalist follows a sceptic's unsolved cases.
+TANIS | Pacific Northwest Stories | mystery,supernatural,thriller,found-footage | Hunting a myth through the corners of the internet.
+RABBITS | Pacific Northwest Stories | mystery,thriller,sci-fi,found-footage | A missing friend and a game played across reality.
+Archive 81 | Dead Signals | horror,found-footage,sci-fi,supernatural,full-cast,halloween | An archivist vanishes while cataloguing tapes.
+Limetown | Two-Up | mystery,thriller,sci-fi,found-footage | Three hundred people disappeared from a research town overnight.
+Alice Isn't Dead | Night Vale Presents | horror,mystery,road,lgbtq,complete | A truck driver searches America for the wife she thought was dead.
+Station Blue | Ester Ellis | horror,psychological,winter,thriller | Alone at an Antarctic research station.
+Janus Descending | No Such Thing | horror,sci-fi,space,complete,full-cast | One story told from both ends at once.
+The Sheridan Tapes | Homestead on the Corner | horror,mystery,supernatural,full-cast | A missing horror writer left her tapes behind.
+Unwell, a Midwestern Gothic Mystery | HartLife NFP | mystery,supernatural,cozy,lgbtq,full-cast,complete | A daughter comes home to a boarding house in a very odd town.
+The Grey Rooms Podcast | The Grey Rooms | horror,anthology,full-cast,halloween | Every door opens on someone's last night.
+Mabel | Becca De La Rosa | horror,romance,lgbtq,fae,surreal | A home carer leaves voicemails for a stranger. The house is listening.
+The Deep Vault | Dead Signals | horror,sci-fi,post-apocalyptic,complete | Looters open the wrong bunker.
+SCP Archives | Bloody FM | horror,sci-fi,anthology,supernatural,halloween | Case files from the Foundation.
+Borrasca | QCODE | horror,thriller,mystery,full-cast,halloween | A quiet town where children go missing.
+We're Alive | Wayland Productions | horror,post-apocalyptic,adventure,full-cast | A zombie epic that helped start modern audio drama.
+The Storage Papers | Grinner Media | horror,found-footage,supernatural | A storage locker full of things that should have stayed shut.
+Shadows at the Door | Mark Nixon | horror,anthology,ghost,winter,historical | Classic ghost stories for dark evenings.
+The Wrong Station | The Wrong Station | horror,anthology,monologue | Strange broadcasts from the far end of the dial.
+PseudoPod | Escape Artists | horror,anthology,short-fiction,halloween | The sound of horror, one short story a week.
+The CryptoNaturalist | Jarod K. Anderson | cozy,supernatural,monologue,fantasy | Field notes from a man in love with impossible wildlife.
+Campfire Radio Theater | John Ballentine | horror,anthology,full-cast,halloween | Old school chillers with modern sound.
+Parkdale Haunt | Alex Nursall | horror,supernatural,lgbtq,full-cast | Renovating an inherited house was a mistake.
+Hi Nay | Motzie Dapul | horror,supernatural,lgbtq,full-cast | A Filipina immigrant with a gift for protection takes on Toronto's darkness.
+Nowhere, On Air | Nowhere | horror,cozy,supernatural,slice-of-life | Late night radio from a town that is not quite anywhere.
+Re: Dracula | Bloody FM | horror,classic,vampires,full-cast,halloween | The novel performed on the dates it happened.
+Spirit Box Radio | Hanging Sloth | supernatural,horror,lgbtq,mystery | An accidental host inherits a radio show about the unexplained.
+The Secret of St Kilda | Good Pointe | horror,historical,folk-horror | An island was evacuated in 1930. This is why.
+WOE.BEGONE | Dylan Griggs | horror,sci-fi,time-travel,lgbtq,thriller | A very dangerous online game with impossible prizes.
+Not Quite Dead | Hanging Sloth | horror,romance,vampires,lgbtq | An A&E nurse saves the wrong stranger.
+Tower 4 | Bloody FM | horror,mystery,thriller | A fire lookout hears things in the forest.
+Video Palace | Shudder | horror,found-footage,mystery | A cursed tape and a man who starts talking in his sleep.
+The Call of the Void | Acorn Arts | horror,mystery,cosmic-horror,romance | Something is taking people in New Orleans.
+Ghosts in the Burbs | Liz Sower | horror,comedy,supernatural,monologue | A suburban mum collects her neighbours' hauntings.
+Someone Dies In This Elevator | Someone Dies | anthology,horror,comedy,sci-fi | One elevator. One death. Every episode different.
+Observable Radio | Cameron Suey | horror,sci-fi,anthology,found-footage | Broadcasts received from worlds as they end.
+The Lovecraft Investigations | BBC | horror,cosmic-horror,mystery,found-footage | Lovecraft reworked as a modern investigative podcast.
+The Edge of Sleep | QCODE | horror,sci-fi,apocalyptic | Everyone who fell asleep last night is dead.
+Creepy | Bloody Disgusting | horror,anthology,monologue,halloween | The internet's most famous nightmares, read well.
+Chilling Tales for Dark Nights | Chilling Entertainment | horror,anthology,halloween | Full bodied readings of modern horror fiction.
+The Horror of Dolores Roach | Gimlet | horror,comedy,thriller | A darkly funny modern Sweeney Todd.
+Primordial Deep | Jordan Cobb | horror,sci-fi,full-cast | A deep sea base meets something prehistoric.
+Neon Inkwell | Rusty Quill | anthology,horror,sci-fi | Short original series from new voices.
+The Antiquarium of Sinister Happenings | The Antiquarium | horror,anthology,supernatural,halloween | Every object in the shop has a story and a price.
+
+# --- Stars, science and strange futures
+Wolf 359 | Kinda Evil Genius | sci-fi,space,comedy,thriller,full-cast,complete | Starts as a comedy on a failing space station. Does not stay one.
+The Strange Case of Starship Iris | Procyon | sci-fi,space,lgbtq,full-cast,adventure | The sole survivor of a dead ship is picked up by smugglers.
+Girl In Space | Sarah Rhea Werner | sci-fi,space,mystery | Abandoned on a dying ship, she keeps the lights on.
+EOS 10 | Justin McLachlan | sci-fi,space,comedy,full-cast | Two dysfunctional doctors on an intergalactic travel hub.
+ars PARADOXICA | The Whisperforge | sci-fi,time-travel,historical,thriller,complete | A physicist accidentally invents time travel and lands in 1943.
+The Bright Sessions | Atypical Artists | sci-fi,superhero,lgbtq,romance,complete | Therapy for people with strange abilities.
+Midnight Burger | Business Goose | sci-fi,comedy,adventure,full-cast,cozy | A diner that opens somewhere else in the universe every night.
+Derelict | Night Rocket | sci-fi,horror,space,full-cast,thriller | A corporate crew boards an alien wreck.
+Marsfall | Marsfall | sci-fi,space,full-cast,drama | The first colony on Mars, and the AI that keeps it alive.
+Stories from Among the Stars | Macmillan Audio | sci-fi,anthology,romance,full-cast | The Tor Labs feed that first carried Steal the Stars, a love story and a heist with an alien in it.
+OZ 9 | Oz 9 | sci-fi,comedy,space,full-cast | The worst ship in the fleet, and it knows it.
+StarTripper!! | The Whisperforge | sci-fi,space,comedy,cozy,adventure | A desk clerk buys a ship and goes to see the galaxy.
+SAYER | Adam Bash | sci-fi,horror,comedy,ai | A deadpan AI guides you through your terrible new job.
+Homecoming | Gimlet | thriller,mystery,full-cast,complete | A caseworker, a facility and the memory that will not fit.
+Passenger List | Radiotopia | mystery,thriller,full-cast | A flight vanished. A student refuses to accept it.
+From Now | QCODE | sci-fi,drama,space | A lost astronaut returns to a twin who grew old without him.
+Blackout | Endeavor | thriller,apocalyptic,full-cast | A small town DJ after the grid goes down.
+Vast Horizon | Fool and Scholar | sci-fi,space,thriller,ai | She wakes alone on a colony ship meant for thousands.
+Solar | CurtCo Media | sci-fi,space,thriller | A mission to the sun splits in two.
+Bubble | MaximumFun.org | sci-fi,comedy,full-cast,complete | Monster hunting in the gig economy.
+Mission to Zyxx | Mission to Zyxx | sci-fi,comedy,improv,space,complete | An improvised space opera with lavish sound.
+The Program audio series | IMS | sci-fi,dystopia,anthology | Money, state and god fused into one app.
+Edict Zero - FIS | Slipgate Nine | sci-fi,mystery,noir,full-cast | Federal agents on a colony with missing history.
+The Leviathan Chronicles | Christof Laputka | sci-fi,adventure,full-cast,thriller | Immortals beneath the sea.
+Escape Pod | Escape Artists | sci-fi,anthology,short-fiction | Short science fiction every week since 2005.
+Clarkesworld Magazine | Clarkesworld | sci-fi,fantasy,anthology,short-fiction | Award winning stories, read aloud.
+Among the Stars and Bones | Chris Magilton | sci-fi,horror,space,full-cast | Archaeologists dig up a dead alien world.
+Moonbase Theta, Out | Monkeyman | sci-fi,lgbtq,space,short-episodes | The last weeks of a moonbase, one report at a time.
+The Pasithea Powder | The Pasithea Powder | sci-fi,lgbtq,romance,thriller | A scientist and a war hero trade recordings across enemy lines.
+Red Valley | Jonathan Williams | sci-fi,thriller,comedy,full-cast | An accountant investigates a cryogenics facility.
+Travelling Light | Monstrous Productions | sci-fi,cozy,lgbtq,space,slice-of-life | A trainee archivist sends stories home from the stars.
+World Gone Wrong | Audacious Machine | sci-fi,comedy,slice-of-life,cozy,apocalyptic | An advice show for the end of the world.
+Unseen | Long Story Short | fantasy,urban-fantasy,anthology,full-cast | Ordinary people in a hidden magical world.
+This Planet Needs a Name | This Planet | sci-fi,cozy,lgbtq,space | A small crew tries to make an empty world a home.
+Second Star to the Left | Second Star | sci-fi,lgbtq,space | An explorer and her supervisor, light years apart.
+The Bridge | The Bridge | horror,sci-fi,supernatural,adventure | Tales told from a transatlantic bridge above dark water.
+Forest 404 | BBC | sci-fi,dystopia,full-cast | In the 24th century, a woman hears a forest for the first time.
+The Cipher | BBC | sci-fi,mystery,thriller | A teenager solves an online puzzle that was not made by humans.
+Stellar Firma | Rusty Quill | sci-fi,comedy,improv,space | The galaxy's worst planet designers.
+Life with LEO(h) | Atypical Artists | sci-fi,romance,comedy | A lawyer is saddled with an illegally human android.
+Give Me Away | Gideon Media | sci-fi,drama,full-cast | Volunteers offer their minds as homes for alien prisoners.
+Adventures in New America | Night Vale Presents | sci-fi,comedy,surreal | An Afrofuturist heist caper with vampire zombie slumlords.
+
+# --- Fantasy, folklore and far kingdoms
+Hello From The Magic Tavern | Arnie Niekamp | fantasy,comedy,improv | A man falls through a portal behind a Burger King and starts a podcast.
+The Penumbra Podcast | The Penumbra | sci-fi,noir,fantasy,romance,lgbtq,full-cast | A Martian private eye, and knights in a monstrous citadel.
+Camlann | Tin Can Audio | fantasy,post-apocalyptic,lgbtq,folk-horror | Arthurian myth after the end of the world.
+The Once And Future Nerd | Iron Horse | fantasy,comedy,full-cast,adventure | Three teenagers are dropped into a fantasy world with consequences.
+The Two Princes | Gimlet | fantasy,romance,lgbtq,family,musical,complete,valentine | Two rival princes, one cursed forest.
+The Hidden Almanac | Ursula Vernon | fantasy,cozy,short-episodes,comedy | Four minutes of invented history, saints and gardening.
+Alba Salix, Royal Physician | Fable and Folly | fantasy,comedy,full-cast | A grumpy witch runs a hospital in a fairy tale kingdom.
+The End of Time and Other Bothers | Sean Howard | fantasy,comedy,improv,actual-play | An improvised fantasy adventure with real stakes.
+PodCastle | Escape Artists | fantasy,anthology,short-fiction | The best short fantasy, performed weekly.
+Sidequesting | Tal Minear | fantasy,cozy,lgbtq,adventure | An adventurer who avoids the main quest at all costs.
+Hit the Bricks | PlayPodcast | fantasy,family,musical,adventure | A warm and funny return to Oz.
+CARAVAN | The Whisperforge | fantasy,western,lgbtq,adventure | A man falls into a canyon full of demons and romance.
+Windfall | Rob McCollum | fantasy,sci-fi,full-cast | A city in the sky and the people beneath it.
+Valence | Hug House | urban-fantasy,lgbtq,thriller | Magic is real, regulated and lonely.
+Inn Between | Goblets and Gays | fantasy,comedy,lgbtq,cozy,full-cast | What adventurers do between dungeons.
+Tales from the Aletheian Society | Aletheian Society | comedy,fantasy,historical,steampunk | Incompetent occultists in Victorian Glasgow.
+The Harbingers | Gabriel Urbina | fantasy,urban-fantasy,drama | Two rivals discover magic at the same moment.
+Love and Luck | Passer Vulpes | romance,lgbtq,cozy,urban-fantasy,valentine | Voicemails between two men in love in Melbourne.
+The Far Meridian | The Whisperforge | fantasy,surreal,cozy,lgbtq | Her lighthouse wakes up somewhere new each morning.
+Myths and Legends | Jason Weiser | folklore,fantasy,anthology,monologue | Old stories told properly, including the parts they left out.
+Lore | Aaron Mahnke | folklore,history,horror,halloween | The true history behind the things that scare us.
+Fireside Folktales | Dallas Hawthorn | folklore,cozy,full-cast | Folk tales retold, one season at a time.
+
+# --- At the gaming table
+The Adventure Zone | McElroy | actual-play,fantasy,comedy | Three brothers and their dad. Begin with Balance and bring tissues.
+Critical Role | Critical Role | actual-play,fantasy,long | Voice actors around a table and hundreds of hours of legend.
+Dungeons and Daddies | Dungeons and Daddies | actual-play,comedy,fantasy | Four dads from our world, lost in the Forgotten Realms. Not a BDSM podcast.
+NADDPOD | Headgum | actual-play,comedy,fantasy | Set in the world left behind by someone else's epic campaign.
+Worlds Beyond Number | Fortunate Horse | actual-play,fantasy,full-cast | Lush, careful, painterly. A witch, a wizard and a fox.
+Friends at the Table | Austin Walker | actual-play,sci-fi,fantasy,lgbtq | Critical worldbuilding and smart characterisation.
+The Glass Cannon Podcast | Glass Cannon | actual-play,fantasy,comedy | Long form Pathfinder with real peril.
+High Rollers DnD | High Rollers | actual-play,fantasy | A long running British table with big worlds.
+Rusty Quill Gaming Podcast | Rusty Quill | actual-play,fantasy,historical | An alternate Victorian world where magic runs the banks.
+Join the Party | Multitude | actual-play,fantasy,lgbtq,family | A welcoming table with polished sound.
+Tales from the Stinky Dragon | Stinky Dragon | actual-play,comedy,family,full-cast | Fully voiced, very silly, surprisingly moving.
+Fun City | Fun City | actual-play,sci-fi,noir | Cyberpunk and magic in a drowned New York.
+Spout Lore | Spout Lore | actual-play,comedy,fantasy | Dungeon World played for maximum nonsense.
+Legends of Avantris | Avantris | actual-play,fantasy,comedy | Whimsical campaigns with a storybook feel.
+Dungeons of Drakkenheim | Dungeon Dudes | actual-play,fantasy,horror | A ruined city, a fallen meteor and five hungry factions.
+Skyjacks: Courier's Call | One Shot | actual-play,family,adventure | Young couriers in a world of airships.
+Dice Shame | Dice Shame | actual-play,fantasy,horror | A Canadian table in a very cold north.
+Dimension 20 | Dropout | actual-play,comedy,fantasy | Big swings, big sets and bigger feelings.
+
+# --- Jesters, eccentrics and oddities
+Welcome to Night Vale | Night Vale Presents | surreal,comedy,horror,lgbtq | Community radio from a friendly desert town where every conspiracy is true.
+The Amelia Project | Imploding Fictions | comedy,mystery,historical,full-cast | They fake deaths. There is always cocoa.
+Victoriocity | Chris and Jen Sugden | comedy,mystery,steampunk,historical,full-cast | Detectives in an Even Greater London.
+Wooden Overcoats | Wooden Overcoats | comedy,full-cast,cozy,complete | Rival funeral directors on a tiny island.
+King Falls AM | King Falls | comedy,supernatural,mystery,romance | Two friends host late night radio in a mountain town.
+Kakos Industries | Kakos Industries | comedy,surreal,adult | Company announcements from an evil corporation.
+The Thrilling Adventure Hour | Workjuice | comedy,western,anthology,full-cast | New stories in the style of old time radio.
+The Orbiting Human Circus | Night Vale Presents | surreal,whimsical,family,full-cast,winter | A janitor at the Eiffel Tower dreams of being on the show.
+Arden | Arden | mystery,comedy,romance,full-cast | True crime rivals reinvestigate, with Shakespeare underneath.
+The Lost Cat Podcast | A P Clarke | surreal,comedy,monologue,cozy | He lost his cat. He found other things.
+The Beef And Dairy Network Podcast | Maximum Fun | comedy,surreal | The number one podcast for those involved in beef animals.
+Mockery Manor | Long Cat Media | mystery,comedy,thriller,full-cast | Murder at a failing theme park in 1989.
+Death by Dying | Evan Gulock | comedy,supernatural,mystery,cozy | An obituary writer investigates in Crestfall, Idaho.
+Fawx & Stallion | Fawx | comedy,mystery,historical | The detectives next door to 221B.
+Sherlock & Co. | Goalhanger | mystery,comedy,full-cast | Watson starts a podcast to pay the rent.
+Greater Boston | ThirdSight | surreal,drama,full-cast,lgbtq | A death on a roller coaster unravels a city.
+The Infinite Bad | Definitely Human | actual-play,horror,comedy,historical | A doomed expedition, played for laughs and dread.
+Starship Q Star | The Pit | sci-fi,comedy,space | The least qualified crew in the fleet.
+Gay Future | Gimlet | comedy,sci-fi,lgbtq | A lost young adult novel by the wrong author.
+Bridgewater | iHeart | mystery,supernatural,thriller | A folklore professor reopens his father's disappearance.
+Sandra | Gimlet | sci-fi,comedy,drama | The humans behind a virtual assistant.
+
+# --- Music, romance and human stories
+36 Questions | Two-Up | musical,romance,complete,valentine | A three act podcast musical about a marriage built on a lie.
+In Strange Woods | Atypical Artists | musical,mystery,drama,full-cast | A town grieves, and sings, and prepares to survive.
+Dreamboy | Night Vale Presents | musical,lgbtq,surreal,adult | A lonely musician and a song that everyone in town is dreaming.
+Bronzeville | Bronzeville | historical,drama,full-cast | Black Chicago in the 1940s.
+Blood Ties | Wondery | thriller,drama,full-cast | An heir and a family secret worth killing for.
+The Truth | Radiotopia | anthology,drama,comedy,full-cast | Movies for your ears.
+LeVar Burton Reads | LeVar Burton | anthology,short-fiction,sci-fi,fantasy | The best short fiction, read by a master.
+Selected Shorts | Symphony Space | anthology,short-fiction,drama | Great actors read great stories.
+Within the Wires | Night Vale Presents | sci-fi,dystopia,lgbtq,romance,monologue | Relaxation tapes and museum guides that hide love letters.
+Tides | Jesse Schuschu | sci-fi,adventure | A biologist stranded on a moon with thousand foot tides.
+Desperado | Desperado | supernatural,adventure,lgbtq | Three outsiders and their gods against a crusade.
+The Walk | Panoply | thriller,adventure | You are the one carrying the package. Keep walking.
+
+# --- For young adventurers and winding down
+The Unexplainable Disappearance of Mars Patel | GZM Shows | family,mystery,sci-fi,full-cast | Friends investigate vanishing classmates.
+Six Minutes | GZM Shows | family,mystery,sci-fi,short-episodes | A girl is pulled from an icy lake with no memory.
+The Alien Adventures of Finn Caspian | GZM Shows | family,sci-fi,space | An eight year old explores space with a robot.
+Eleanor Amplified | WHYY | family,adventure,comedy | A radio reporter foils villains in classic style.
+Circle Round | WBUR | family,folklore,full-cast | Folktales from around the world with starry casts.
+Story Pirates | Story Pirates | family,comedy,musical | Children's ideas turned into sketches and songs.
+Nothing Much Happens | iHeart | cozy,sleep,monologue,winter | Gentle stories in which nothing much happens.
+The Sleepy Bookshelf | Slumber Studios | sleep,classic,cozy,winter | Classic novels to drift off to.
+Get Sleepy | Slumber Studios | sleep,cozy,monologue | Bedtime journeys with a soft landing.
+Sherlock Holmes Short Stories | Noiser | mystery,classic,monologue,winter | The original cases, beautifully read.

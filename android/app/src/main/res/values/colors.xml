@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="jaskier_night">#140E0A</color>
+    <color name="jaskier_wood">#33231A</color>
+    <color name="jaskier_bronze">#6B4A2B</color>
+    <color name="jaskier_gold">#E0A83C</color>
+    <color name="jaskier_parchment">#F1E3C6</color>
+    <color name="jaskier_faded">#BFA982</color>
+</resources>

@@ -1,0 +1,181 @@
+import { expect, type Page, test } from '@playwright/test';
+import sharp from 'sharp';
+
+/** Everything external is faked, so these runs are repeatable and bother nobody's servers. */
+
+const FEED_URL = 'https://feeds.test/lighthouse.xml';
+const CHAPTERS = 4;
+const SECONDS = 12;
+
+function wav(seconds: number): Buffer {
+  const rate = 8000;
+  const data = Buffer.alloc(rate * seconds, 128);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+const item = (n: number) => `<item><title>Chapter ${n}: Bell ${n}</title><guid>bell-${n}</guid>
+  <pubDate>${new Date(Date.UTC(2024, 0, n * 7)).toUTCString()}</pubDate>
+  <enclosure url="https://cdn.test/${n}.wav" type="audio/wav" length="1"/><itunes:duration>${SECONDS}</itunes:duration>
+  <description><![CDATA[<p>0:02 The stairs</p><script>window.hacked = true</script><img src=x onerror="window.hacked = true">]]></description></item>`;
+const FEED = `<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+  <title>The Lighthouse</title><description>A keeper hears music in the fog.</description><itunes:author>Saltmother</itunes:author>
+  ${Array.from({ length: CHAPTERS }, (_, i) => item(i + 1)).join('')}
+  <item><title>Introducing: Another Show</title><guid>promo</guid><pubDate>${new Date(Date.UTC(2024, 5, 1)).toUTCString()}</pubDate><enclosure url="https://cdn.test/9.wav" type="audio/wav"/></item>
+</channel></rss>`;
+
+const GUID = 'cb2d1b6e-3f0a-5a43-9d5c-2f1f3f0a9b11';
+const listing = (n: number, title: string, tags: string[]) => ({ ref: `a${n}`, id: `${GUID.slice(0, -1)}${n}`, appleId: n, feedUrl: n === 1 ? FEED_URL : `https://feeds.test/${n}.xml`, title, author: 'Saltmother', artwork: '', genres: ['Fiction'], tags, note: `${title} is good.`, blurb: '', episodeCount: 10, hours: 5, keywords: { fog: 1, sea: 0.6 }, cors: true });
+const CATALOG = { builtAt: 1, shows: [listing(1, 'The Lighthouse', ['horror', 'full-cast', 'winter']), listing(2, 'Salt and Static', ['horror', 'found-footage']), listing(3, 'Jest Friends', ['comedy'])] };
+
+const LINK = `f${Buffer.from(FEED_URL).toString('base64url')}`;
+
+test.beforeEach(async ({ page }) => {
+  await page.route(/^https?:\/\/(?!localhost)/, (r) => r.abort());
+  await page.route('**/catalog/index.json', (r) => r.fulfill({ json: CATALOG }));
+  await page.route(FEED_URL, (r) => r.fulfill({ body: FEED, contentType: 'application/xml', headers: { 'access-control-allow-origin': '*' } }));
+  await page.route('https://cdn.test/**', (r) => r.fulfill({ body: wav(SECONDS), contentType: 'audio/wav', headers: { 'access-control-allow-origin': '*' } }));
+  await page.route('https://itunes.apple.com/**', (r) => r.fulfill({ json: { results: [], feed: {} }, headers: { 'access-control-allow-origin': '*' } }));
+});
+
+async function arrive(page: Page) {
+  await page.goto('./');
+  await page.getByText('Skip this and just let me listen').click();
+  await expect(page.getByRole('heading', { name: /traveller/i })).toBeVisible();
+}
+
+const dismiss = async (page: Page) => {
+  while (await page.getByRole('button', { name: /^Onward/ }).isVisible()) await page.getByRole('button', { name: /^Onward/ }).click();
+};
+
+test('a new hero is made, finds the board and keeps their choices', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Enter the inn' }).click();
+  await page.getByLabel('Your name').fill('Quiet Fox');
+  await page.getByRole('button', { name: 'That is me' }).click();
+  await page.getByRole('button', { name: /Warlock/ }).click();
+  await page.getByRole('button', { name: 'So be it' }).click();
+  await page.getByRole('button', { name: /^Horror/ }).click();
+  await page.getByRole('button', { name: 'Put on the tag' }).click();
+  await expect(page.getByRole('heading', { name: /Quiet Fox/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Salt and Static/ }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /Quiet Fox/ })).toBeVisible();
+});
+
+test('the writing on every notice is really painted', async ({ page }) => {
+  await arrive(page);
+  const titles = page.locator('.notice h3');
+  await expect(titles.first()).toBeVisible();
+  await titles.first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  // Being in the page is not enough: Chrome can leave words out when it draws tilted, filtered paper.
+  const blank: string[] = [];
+  for (const title of await titles.all()) {
+    const [, green] = (await sharp(await title.screenshot()).stats()).channels; // the ink is brown or red, the paper is neither
+    if (green.min > 90) blank.push(await title.innerText());
+  }
+  expect(blank).toEqual([]);
+});
+
+test('a shared link opens the show for someone who has never been here', async ({ page }) => {
+  await page.goto(`./#/podcast/${LINK}`);
+  await expect(page.getByRole('heading', { name: 'The Lighthouse', exact: true })).toBeVisible();
+  await expect(page.getByText('Someone thought you would like this tale.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create your hero' })).toBeVisible();
+  // Story order from the first chapter, with the promo filtered out.
+  const rows = page.locator('.ep h4');
+  await expect(rows).toHaveCount(CHAPTERS);
+  await expect(rows.first()).toHaveText('Chapter 1: Bell 1');
+  await page.getByRole('button', { name: 'Trailers and extras' }).click();
+  await expect(rows).toHaveCount(CHAPTERS + 1);
+});
+
+test('hearing a whole show earns XP, moves on by itself and ends with a medallion', async ({ page }) => {
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.getByRole('button', { name: 'Accept quest' }).click();
+  await page.getByRole('button', { name: 'Begin at the beginning' }).click();
+  const now = page.getByRole('region', { name: 'Now playing' });
+  await expect(now).toContainText('Bell 1');
+  await expect(now).toContainText('Bell 2', { timeout: 30_000 });
+  await expect(page.getByRole('dialog', { name: 'Finished The Lighthouse' })).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('.questbar')).toContainText(`${CHAPTERS}/${CHAPTERS}`, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await dismiss(page);
+  await page.goto('./#/trophies');
+  await expect(page.getByText('1 completionist medallion')).toBeVisible();
+  await page.goto('./#/chronicle');
+  await expect(page.getByText('chapters finished')).toBeVisible();
+});
+
+test('show notes cannot run scripts, and their timestamps seek', async ({ page }) => {
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.locator('.ep h4').first().click();
+  await page.locator('.notes a', { hasText: '0:02' }).click();
+  await expect(page.getByRole('region', { name: 'Now playing' })).toContainText('Bell 1');
+  expect(await page.evaluate(() => (window as unknown as { hacked?: boolean }).hacked)).toBeUndefined();
+});
+
+test('talk about an unheard chapter stays behind a ward', async ({ page }) => {
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.locator('.ep h4').first().click();
+  await expect(page.getByText('Spoiler ward')).toBeVisible();
+  await page.getByRole('button', { name: 'Lift it anyway' }).click();
+  await expect(page.getByRole('button', { name: 'Say something' })).toBeVisible();
+});
+
+test('the practice realm lets you sign up, post, and write to a labelled NPC', async ({ page }) => {
+  await arrive(page);
+  await page.goto('./#/account');
+  await page.getByRole('button', { name: 'I am new here' }).or(page.getByText('Sign the register')).first().click();
+  await page.getByPlaceholder('quiet_fox').fill('quiet_fox');
+  await page.getByRole('button', { name: 'Create my hero' }).click();
+  await expect(page.getByText('@quiet_fox')).toBeVisible();
+
+  await page.goto('./#/tavern/hearth?new=1');
+  await expect(page.getByText('Practice realm.')).toBeVisible();
+  await page.getByLabel('Title').fill('Hello from the fog');
+  await page.getByLabel('Your post').fill('The keeper did it. ||In the lamp room.||');
+  await page.getByRole('button', { name: 'Tell the room' }).click();
+  await page.getByRole('button', { name: 'I will keep them' }).click({ timeout: 3000 }).catch(() => undefined);
+  if (!page.url().includes('/thread/')) await page.getByRole('button', { name: 'Tell the room' }).click();
+  await expect(page.getByRole('heading', { name: 'Hello from the fog' })).toBeVisible();
+  await expect(page.getByLabel('Hidden spoiler. Activate to reveal.')).toBeVisible();
+
+  await page.goto('./#/hero/marta');
+  await expect(page.locator('.herohead').getByText('NPC')).toBeVisible();
+  await page.getByRole('button', { name: 'Send a raven' }).click();
+  await page.getByRole('button', { name: 'I will keep them' }).click({ timeout: 2000 }).catch(() => undefined);
+  if (!page.url().includes('/ravens/')) await page.getByRole('button', { name: 'Send a raven' }).click();
+  await page.getByLabel('Message').fill('What should I listen to next?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('.bubble.mine')).toHaveCount(1);
+  await expect(page.locator('.bubble:not(.mine)')).toHaveCount(1, { timeout: 10_000 });
+});
+
+test('subscriptions arrive from another app, and everyday names are one switch away', async ({ page }) => {
+  await arrive(page);
+  await page.goto('./#/settings?tab=data');
+  await page.locator('input[type=file][accept*=opml]').setInputFiles({ name: 'old-app.opml', mimeType: 'text/xml', buffer: Buffer.from(`<opml><body><outline text="The Lighthouse" xmlUrl="${FEED_URL}"/></body></opml>`) });
+  await expect(page.getByText('1 quest accepted')).toBeVisible();
+  await page.goto('./#/settings?tab=looks');
+  await page.getByText('Speak the common tongue').click();
+  await page.goto('./#/journal');
+  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
+  await expect(page.locator('.show').getByText('The Lighthouse')).toBeVisible();
+});

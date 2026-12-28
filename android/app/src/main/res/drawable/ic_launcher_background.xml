@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same firelight as behind the other icons, see scripts/make-art.mjs. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:centerColor="#2F170B"
+        android:centerX="0.5"
+        android:centerY="0.42"
+        android:endColor="#140A05"
+        android:gradientRadius="60%p"
+        android:startColor="#6B3517"
+        android:type="radial" />
+</shape>

@@ -1,0 +1,20 @@
+{
+  "name": "Jaskier",
+  "short_name": "Jaskier",
+  "description": "Every podcast is a quest.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#140d08",
+  "theme_color": "#1c110a",
+  "categories": ["entertainment", "music"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Quest log", "url": "./#/journal" },
+    { "name": "Tavern", "url": "./#/tavern" }
+  ]
+}

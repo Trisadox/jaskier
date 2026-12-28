@@ -1,0 +1,22 @@
+<!-- A dark plank with a worn golden edge. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <solid android:color="@color/jaskier_bronze" />
+        </shape>
+    </item>
+    <item
+        android:bottom="1.5dp"
+        android:left="1.5dp"
+        android:right="1.5dp"
+        android:top="1.5dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="18.5dp" />
+            <gradient
+                android:angle="270"
+                android:endColor="@color/jaskier_night"
+                android:startColor="@color/jaskier_wood" />
+        </shape>
+    </item>
+</layer-list>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">@color/jaskier_night</item>
+        <item name="colorPrimaryDark">@color/jaskier_night</item>
+        <item name="colorAccent">@color/jaskier_gold</item>
+        <item name="android:windowBackground">@color/jaskier_night</item>
+        <item name="android:statusBarColor">@color/jaskier_night</item>
+        <item name="android:navigationBarColor">@color/jaskier_night</item>
+    </style>
+
+    <!-- Capacitor's BridgeActivity switches to this one by name. -->
+    <style name="AppTheme.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:background">@null</item>
+    </style>
+
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/jaskier_night</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:statusBarColor">@color/jaskier_night</item>
+        <item name="android:navigationBarColor">@color/jaskier_night</item>
+    </style>
+</resources>

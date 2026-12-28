@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.trisadox.jaskier",
+  "appName": "Jaskier",
+  "webDir": "dist",
+  "backgroundColor": "#140e0a",
+  "loggingBehavior": "debug",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#140e0a"
+  }
+}

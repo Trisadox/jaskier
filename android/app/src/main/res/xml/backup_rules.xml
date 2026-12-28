@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Up to Android 11. The library itself is kept by the web UI; recordings can be downloaded again. -->
+<full-backup-content>
+    <exclude
+        domain="external"
+        path="." />
+</full-backup-content>
