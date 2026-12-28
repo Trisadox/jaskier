@@ -49,7 +49,7 @@ gh workflow run website.yml
 
 You can also add them on GitHub under **Settings → Secrets and variables → Actions → Variables**.
 
-**Only for you.** In Jaskier, open **Workshop → Realm** and paste both values. Do this on each device.
+**Only for you.** In Jaskier, open **Workshop → Realm and sync** and paste both values. Do this on each device.
 
 Then open **Account** and sign up. Whatever you did in the practice realm on that device comes with you.
 
