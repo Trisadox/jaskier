@@ -3,6 +3,7 @@ import { newProfile } from '../game/engine';
 import { getKV, setKV } from '../lib/db';
 import { SITE } from '../lib/directory';
 import { isNative } from '../lib/http';
+import type { Pass } from '../lib/links';
 import type { Avatar, Banner, PodcastRef, Profile, Showcase } from '../lib/types';
 import { BOARDS, type Camp, type CampState, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type SyncRow, type Thread, type WallNote } from './types';
 
@@ -17,12 +18,21 @@ const PLAIN: Record<string, string> = {
   'Invalid login credentials': 'That email and password do not match.',
   'Email not confirmed': 'Your email is not confirmed yet. Look for the letter we sent, or ask for another.',
   'User already registered': 'There is already a hero with that email. Try signing in.',
+  'New password should be different from the old password.': 'That is the password you already had. Sign in with it, or choose another.',
+};
+
+const CODES: Record<string, string> = {
+  email_address_not_authorized: 'This realm cannot send letters to that address yet. Ask whoever runs it for help.',
+  email_address_invalid: 'No letters can be sent to that address. Check it for a slip of the quill.',
+  over_email_send_rate_limit: 'Too many letters have gone out for now. Try again in an hour.',
+  over_request_rate_limit: 'Too many knocks on the gate. Wait a few minutes and try again.',
 };
 
 /** Supabase errors, reworded where the original would only puzzle people. */
 function check<R extends { data: unknown; error: { message: string; code?: string } | null }>(r: R): R['data'] {
   if (!r.error) return r.data;
   const m = r.error.message;
+  if (r.error.code && CODES[r.error.code]) throw new Error(CODES[r.error.code]);
   if (/fetch|network/i.test(m)) throw new Error('The realm cannot be reached right now.');
   if (r.error.code === '42501' && /row-level security|permission denied/i.test(m)) throw new Error('You are not allowed to do that. You may need to sign in.');
   throw new Error(PLAIN[m] ?? m);
@@ -64,7 +74,6 @@ export class CloudRealm implements Realm {
   onSession(fn: (s: Session | null) => void) {
     const { data } = this.db.auth.onAuthStateChange((event, s) => {
       if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') return;
-      if (event === 'PASSWORD_RECOVERY') location.hash = '#/account?reset=1';
       // Querying from inside this callback can deadlock the client, so step out of it first.
       setTimeout(() => void this.toSession(s?.user).then(fn, () => fn(null)), 0);
     });
@@ -90,11 +99,19 @@ export class CloudRealm implements Realm {
     await this.db.auth.signOut({ scope: 'local' });
   }
   async resetPassword(email: string) {
-    check(await this.db.auth.resetPasswordForEmail(email, { redirectTo: this.home() }));
+    check(await this.post().auth.resetPasswordForEmail(email, { redirectTo: this.home() }));
   }
-  async setPassword(password: string) {
-    check(await this.db.auth.updateUser({ password }));
+  async redeem(pass: Pass, password: string) {
+    const { auth } = this.post();
+    check(await auth.setSession({ access_token: pass.access, refresh_token: pass.refresh }));
+    check(await auth.updateUser({ password }));
+    await auth.signOut({ scope: 'global' });
   }
+  /**
+   * Only for letters. Their links must work on any device, while the main client insists on the browser that asked. It
+   * never becomes the signed-in hero, so nobody can be pulled into a stranger's account by following a link.
+   */
+  private post = () => createClient(this.url, this.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, flowType: 'implicit', storageKey: 'jaskier.post' } });
   async deleteAccount() {
     const folder = this.need().userId;
     const files = check(await this.db.storage.from('portraits').list(folder)) ?? [];

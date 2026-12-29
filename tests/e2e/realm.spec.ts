@@ -4,8 +4,10 @@ import { execSync } from 'node:child_process';
 /**
  * Two devices and two people against a real Supabase stack.
  *   npx supabase start && REALM=1 npx playwright test realm
+ * REALM_URL and REALM_KEY choose an online project instead. It keeps the test accounts, so clear them out afterwards.
  */
-test.skip(!process.env.REALM, 'needs a running realm');
+const { REALM, REALM_URL, REALM_KEY } = process.env;
+test.skip(!REALM && !REALM_URL, 'needs a running realm');
 test.describe.configure({ mode: 'serial' });
 
 const FEED_URL = 'https://feeds.test/lantern.xml';
@@ -27,20 +29,32 @@ function wav(seconds: number): Buffer {
 
 let realm: { url: string; key: string };
 test.beforeAll(() => {
+  if (REALM_URL && REALM_KEY) return void (realm = { url: REALM_URL, key: REALM_KEY });
   const s = JSON.parse(execSync('npx supabase status -o json', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) as { API_URL: string; PUBLISHABLE_KEY: string };
   realm = { url: s.API_URL, key: s.PUBLISHABLE_KEY };
 });
 
-async function device(ctx: BrowserContext): Promise<Page> {
+/** A browser that has never been here, with a hero made on arrival when a name is given. */
+async function device(ctx: BrowserContext, name?: string): Promise<Page> {
   await ctx.addInitScript((r) => localStorage.setItem('jaskier.realm', JSON.stringify(r)), realm);
-  await ctx.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
+  await ctx.route((u) => !['localhost', '127.0.0.1', new URL(realm.url).hostname].includes(u.hostname), (r) => r.abort());
   await ctx.route('**/catalog/index.json', (r) => r.fulfill({ json: { builtAt: 1, shows: [] } }));
   await ctx.route(FEED_URL, (r) => r.fulfill({ body: FEED, contentType: 'application/xml', headers: { 'access-control-allow-origin': '*' } }));
   await ctx.route('https://cdn.test/**', (r) => r.fulfill({ body: wav(120), contentType: 'audio/wav' }));
   const page = await ctx.newPage();
   await page.goto('./');
-  await page.getByText('Skip this and just let me listen').click();
-  await expect(page.getByRole('heading', { name: /traveller/i })).toBeVisible();
+  if (!name) {
+    await page.getByText('Skip this and just let me listen').click();
+    await expect(page.getByRole('heading', { name: /traveller/i })).toBeVisible();
+    return page;
+  }
+  await page.getByRole('button', { name: 'Enter the inn' }).click();
+  await page.getByLabel('Your name').fill(name);
+  await page.getByRole('button', { name: 'That is me' }).click();
+  await page.getByRole('button', { name: /Gambler/ }).click();
+  await page.getByRole('button', { name: 'So be it' }).click();
+  await page.getByRole('button', { name: 'Put on the tag' }).click();
+  await expect(page.getByRole('heading', { name: new RegExp(name) })).toBeVisible();
   return page;
 }
 
@@ -81,19 +95,43 @@ test('one hero on two devices, then two heroes talking and listening together', 
   await laptop.waitForTimeout(26_000);
   await register(laptop, 'ada');
   await laptop.locator('.mini .playdisc:visible').click();
+  await laptop.goto('./#/hero/edit?tab=words');
+  await laptop.getByLabel(/^Your story/).fill('Keeper of the first flame.');
+  await laptop.getByRole('button', { name: 'Hang it up' }).click();
+  await laptop.goto(`./#/podcast/${LINK}`);
+  await laptop.getByRole('button', { name: 'More for Flame 3' }).click();
+  await laptop.getByRole('button', { name: 'Add to the end of Up Next' }).click();
   await sync(laptop);
   const earned = await level(laptop);
   expect(earned).toBeGreaterThan(50);
 
-  const phone = await device(await browser.newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true }));
+  // A new phone, where another hero was made on arrival and has already been listening. All of that is newer.
+  const phone = await device(await browser.newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true }), 'Pocket Hero');
+  await phone.goto(`./#/podcast/${LINK}`);
+  await phone.getByRole('button', { name: 'Begin at the beginning' }).click();
+  await phone.waitForTimeout(3000);
+  await phone.locator('.mini .playdisc:visible').click();
+  const pocket = await level(phone);
   await phone.goto('./#/account');
   await phone.getByLabel('Email').fill(`ada.${run}@example.com`);
   await phone.getByLabel('Password').fill('correct horse battery');
   await phone.getByRole('button', { name: 'Come in' }).click();
   await expect(phone.getByText(`@ada_${run}`)).toBeVisible();
-  await expect.poll(() => level(phone)).toBe(earned);
+  // What was earned adds up, and the page and Up Next made on the laptop are still there on both.
+  await expect.poll(() => level(phone)).toBeGreaterThanOrEqual(earned);
+  expect(await level(phone)).toBeLessThanOrEqual(earned + pocket + 2);
+  await phone.goto('./#/hero');
+  await expect(phone.getByText('Keeper of the first flame.')).toBeVisible();
+  await expect(phone.getByRole('heading', { name: `ada_${run}` })).toBeVisible();
+  await phone.goto('./#/journal?tab=road');
+  await expect(phone.getByText('Flame 3')).toBeVisible();
+  await sync(phone);
+  await sync(laptop);
+  await laptop.goto('./#/hero');
+  await expect(laptop.getByText('Keeper of the first flame.')).toBeVisible();
   await phone.goto('./#/journal');
   await expect(phone.locator('.show').getByText('The Lantern')).toBeVisible();
+  // The few seconds played on the phone do not lose the place reached on the laptop.
   await phone.goto('./#/journal?tab=next');
   await expect(phone.getByText('left', { exact: false }).first()).toBeVisible();
 

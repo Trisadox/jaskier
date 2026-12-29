@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { storyOrder } from '../src/lib/directory';
 import { guessKind, parseDuration, parseFeed } from '../src/lib/feedParser';
 import { chaptersFromNotes, loadTranscript, readOpml, writeOpml } from '../src/lib/formats';
-import { directRef, pathOf } from '../src/lib/links';
+import { directRef, passIn, pathOf } from '../src/lib/links';
 import { recommend } from '../src/lib/recs';
 import { addDays, b64url, episodeId, fmtClock, fnv, podcastGuid, toPlain, weekKey } from '../src/lib/util';
 
@@ -156,6 +156,15 @@ describe('pasted links', () => {
     const feed = `f${b64url.encode('https://example.com/feed')}`;
     expect(['https://example.com/feed', 'feed://example.com/feed', 'feed:https://example.com/feed'].map(directRef)).toEqual([feed, feed, feed]);
     expect(directRef('wolf 359')).toBeUndefined();
+  });
+
+  it('takes the pass out of a password letter, and out of nothing else', () => {
+    const site = 'https://trisadox.github.io/jaskier/';
+    expect(passIn(`${site}#access_token=aa.bb&expires_in=3600&refresh_token=cc&token_type=bearer&type=recovery`)).toEqual({ access: 'aa.bb', refresh: 'cc' });
+    expect(passIn(`${site}?error=access_denied&error_code=otp_expired#error=access_denied&error_code=otp_expired`)).toBe('stale');
+    // A stranger's own sign-in, wrapped in a link, must not get anywhere.
+    expect(passIn(`${site}#access_token=aa.bb&refresh_token=cc&type=signup`)).toBeUndefined();
+    expect([site, `${site}#/podcast/a909552816?type=recovery`, `${site}p/wolf-359-909552816/`].map(passIn)).toEqual([undefined, undefined, undefined]);
   });
 
   it('opens links inside the app', () => {

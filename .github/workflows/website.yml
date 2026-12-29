@@ -36,6 +36,15 @@ jobs:
           REALM_KEY: ${{ vars.REALM_KEY }}
         run: |
           node -e "require('fs').writeFileSync('public/config.json', JSON.stringify({ realm: { url: process.env.REALM_URL, key: process.env.REALM_KEY } }))"
+      - name: Carry the latest app, so that people download it from the site they are on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download --pattern jaskier.apk --dir public; then
+            echo "VITE_APK=./jaskier.apk" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No release yet, so the download button points at GitHub"
+          fi
       - run: npm run catalog
       - run: npm run build
       - run: node scripts/share-pages.mjs

@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useEffect, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { FESTIVALS } from '../game/bounties';
 import { newProfile, randomCrest, setProfile, useHero } from '../game/engine';
@@ -8,13 +8,15 @@ import { alive, db } from '../lib/db';
 import { writeOpml } from '../lib/formats';
 import { GUILDS } from '../lib/guilds';
 import { isNative } from '../lib/http';
+import { install, useInstall } from '../lib/install';
+import type { Pass } from '../lib/links';
 import { COUNTRIES, DEFAULTS, useSettings } from '../lib/settings';
 import { handOver } from '../lib/share';
 import { briefSoon, importOpml } from '../lib/subs';
 import type { Profile } from '../lib/types';
 import { dayKey, fmtAgo, plural } from '../lib/util';
 import { JaskierNative } from '../player/native';
-import { exportSave, importSave, saveConfig, savedConfig, syncNow, useRealm } from '../realm';
+import { arrived, exportSave, importSave, saveConfig, savedConfig, syncNow, useRealm } from '../realm';
 import { Danger, Icon, RankTag, Section, Switch, Ui } from '../ui/bits';
 import { useAsync, useOwns } from '../ui/hooks';
 import { useNames } from '../ui/names';
@@ -24,7 +26,8 @@ import { CrestMaker } from './Hero';
 import { PersonRow } from './Tavern';
 
 export const REPO = 'https://github.com/Trisadox/jaskier';
-export const APK = `${REPO}/releases/latest/download/jaskier.apk`;
+/** The website carries its own copy of the app. Other builds point at the latest release. */
+export const APK: string = import.meta.env.VITE_APK ?? `${REPO}/releases/latest/download/jaskier.apk`;
 
 /* ---------------------------------------------------------------- settings */
 
@@ -211,21 +214,23 @@ function RealmSettings() {
                 : 'Everything is kept on this device. Nothing is shared or synced.'}
             </p>
           </div>
-          {session && realm.info.kind === 'cloud' ? (
+          {session && realm.info.kind === 'cloud' && (
             <button className="btn small" disabled={syncing} onClick={() => void syncNow()}>
               Sync now
             </button>
-          ) : (
-            <Link className="btn small" to="/account">
-              Account
-            </Link>
           )}
+          <Link className="btn small" to="/account">
+            Account
+          </Link>
         </div>
       </div>
-      <form className="panel stack" onSubmit={connect}>
-        <b>Connect a shared realm</b>
+      <details className="panel" open={!!saved || realm.info.kind !== 'cloud'}>
+        <summary>
+          <b>Use a realm of your own</b>
+        </summary>
+      <form className="stack" style={{ marginTop: 12 }} onSubmit={connect}>
         <p className="small dim">
-          For testing before launch. Create a free Supabase project, run the setup in <a className="link" href={`${REPO}/blob/main/docs/CLOUD-SETUP.md`} target="_blank" rel="noopener noreferrer">the cloud guide</a>, then paste its address and publishable key. Do the same on your phone and the two will sync.
+          For people who run their own copy. Create a free Supabase project, run the setup in <a className="link" href={`${REPO}/blob/main/docs/CLOUD-SETUP.md`} target="_blank" rel="noopener noreferrer">the cloud guide</a>, then paste its address and publishable key. Do the same on your phone and the two will sync.
         </p>
         <label className="field">
           <span>Project address</span>
@@ -253,6 +258,7 @@ function RealmSettings() {
           )}
         </div>
       </form>
+      </details>
       {!!blocked.data?.length && (
         <Section title="Blocked">
           <div className="panel">
@@ -362,10 +368,10 @@ function About() {
 export function AccountPage() {
   const go = useNavigate();
   const [params] = useSearchParams();
-  const { realm, session } = useRealm();
+  const { realm, session, pass } = useRealm();
   const hero = useHero((s) => s.profile);
   const cloud = realm.info.kind === 'cloud';
-  const [mode, setMode] = useState<'up' | 'in' | 'lost'>(params.has('reset') ? 'in' : hero && !cloud ? 'up' : 'in');
+  const [mode, setMode] = useState<'up' | 'in' | 'lost'>(pass ? 'lost' : params.has('new') || (hero && !cloud) ? 'up' : 'in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState(hero && !hero.username.startsWith('traveller_') ? hero.username : '');
@@ -373,6 +379,13 @@ export function AccountPage() {
   const [busy, setBusy] = useState(false);
   const [letter, setLetter] = useState('');
   const then = params.get('then') ?? '/hero';
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setFree(undefined);
@@ -387,15 +400,14 @@ export function AccountPage() {
     try {
       if (mode === 'lost') {
         await realm.resetPassword(email);
-        setLetter('If that address has a hero, a letter is on its way with a link to choose a new password.');
-      } else if (mode === 'up') {
-        const r = await realm.signUp({ email, password, username, displayName: hero?.displayName && hero.displayName !== 'Nameless Traveller' ? hero.displayName : username });
-        if (r.confirmEmail) setLetter('Almost there. Open the letter we sent to your email and follow its link, then sign in.');
-        else void go(then);
-      } else {
-        await realm.signIn({ email, password });
-        void go(then);
+        return setLetter('If that address has a hero, a letter is on its way with a link to choose a new password.');
       }
+      if (mode === 'up') {
+        const r = await realm.signUp({ email, password, username, displayName: hero?.displayName && hero.displayName !== 'Nameless Traveller' ? hero.displayName : username });
+        if (r.confirmEmail) return setLetter('Almost there. Open the letter we sent to your email and follow its link, then sign in.');
+      } else await realm.signIn({ email, password });
+      await arrived();
+      if (here.current) void go(then);
     } catch (err) {
       complain(mode === 'up' ? 'The register would not take your name' : 'The gate stays shut', err);
     } finally {
@@ -403,23 +415,36 @@ export function AccountPage() {
     }
   };
 
-  if (session && params.has('reset'))
+  const renew = async (e: FormEvent, key: Pass) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await realm.redeem(key, password);
+      if (session) await realm.signOut();
+      useRealm.setState({ pass: undefined });
+      setPassword('');
+      setMode('in');
+      say('New password set', 'Come in with it here, and on your other devices.', 'key');
+    } catch (err) {
+      complain('That did not take', err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (pass && pass !== 'stale')
     return (
-      <form
-        className="panel fancy stack"
-        style={{ maxWidth: 460, margin: '8vh auto' }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          realm.setPassword(password).then(() => (say('New password set'), void go('/hero')), (err) => complain('That did not take', err));
-        }}
-      >
+      <form className="panel fancy stack" style={{ maxWidth: 460, margin: '8vh auto' }} onSubmit={(e) => void renew(e, pass)}>
         <h1 className="title">A new password</h1>
+        <p className="dim">Every device signed in to this hero will have to come in again with the new one.</p>
         <input className="input" type="password" minLength={8} required autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="New password" />
-        <button className="btn primary">Set it</button>
+        <button className="btn primary" disabled={busy || !cloud}>
+          Set it
+        </button>
       </form>
     );
 
-  if (session)
+  if (session && !busy)
     return (
       <div className="stack" style={{ maxWidth: 620, margin: '0 auto' }}>
         <h1 className="title">Your account</h1>
@@ -462,6 +487,14 @@ export function AccountPage() {
           </span>
         </div>
       )}
+      {pass === 'stale' && !letter && (
+        <div className="callout">
+          <Icon name="envelope" />
+          <span>
+            <b>That link no longer opens anything.</b> Each one works once, and only for an hour. Ask for a fresh letter here.
+          </span>
+        </div>
+      )}
       {letter ? (
         <div className="panel stack center">
           <Icon name="envelope" className="gold" style={{ width: 60, height: 60 }} />
@@ -492,7 +525,7 @@ export function AccountPage() {
             </label>
           )}
           <button className="btn primary wide" disabled={busy || (mode === 'up' && free === false)}>
-            {mode === 'up' ? 'Create my hero' : mode === 'in' ? 'Come in' : 'Send the letter'}
+            {busy ? 'One moment' : mode === 'up' ? 'Create my hero' : mode === 'in' ? 'Come in' : 'Send the letter'}
           </button>
           <div className="row wrap small" style={{ justifyContent: 'space-between' }}>
             <button type="button" className="link" onClick={() => setMode(mode === 'up' ? 'in' : 'up')}>
@@ -515,6 +548,7 @@ export function AccountPage() {
 export function WelcomePage() {
   const go = useNavigate();
   const [params] = useSearchParams();
+  const cloud = useRealm((s) => s.realm.info.kind === 'cloud');
   const { set, tastes } = useSettings();
   const [step, setStep] = useState(0);
   useEffect(() => {
@@ -541,6 +575,11 @@ export function WelcomePage() {
       <button className="btn primary" style={{ fontSize: '1.2rem', padding: '12px 30px' }} onClick={() => setStep(1)}>
         Enter the inn
       </button>
+      {cloud && (
+        <Link className="btn" to={`/account?then=${encodeURIComponent(params.get('then') ?? '/')}`}>
+          I already have a hero
+        </Link>
+      )}
       <button className="link dim" onClick={() => void finish()}>
         Skip this and just let me listen
       </button>
@@ -616,36 +655,63 @@ export function WelcomePage() {
 /* ---------------------------------------------------- download and privacy */
 
 export function DownloadPage() {
+  const offer = useInstall((s) => s.offer);
   return (
     <div style={{ maxWidth: 760, margin: '0 auto' }} className="stack">
       <div className="parchment v1 stack center">
         <i className="nail gold" />
-        <img src="./icons/icon-512.png" width={150} height={150} alt="" />
+        <img src="./icons/icon-512.png" width={130} height={130} alt="" />
         <h1 style={{ font: '700 clamp(2.4rem,9vw,3.8rem)/0.95 var(--display)', color: '#7d1a10' }}>Jaskier for Android</h1>
         <p style={{ fontSize: '1.15rem', maxWidth: '46ch' }}>Plays with the screen off, answers your headphones, packs chapters for the road and tells you when a new one is posted.</p>
         <a className="btn wax" style={{ fontSize: '1.25rem', padding: '13px 30px' }} href={APK}>
           <Ui name="download" />
           Download the app
         </a>
-        <p className="small">Android 8 or newer. This is a test release, installed from outside the Play Store.</p>
+        <p style={{ maxWidth: '40ch' }}>
+          Your browser may warn that the file might be harmful. Choose <b>Download anyway</b>, or it will never finish.
+        </p>
+        <p className="small">Android 8 or newer. A test release, so it is not in the Play Store yet.</p>
+      </div>
+      <div className="callout">
+        <Icon name="hourglass" />
+        <span>
+          <b>Stuck at the full size?</b> The file has arrived, but your browser is holding it until you answer that warning. If the warning has gone, tap <b>Download the app</b> again. If you are told that the file already exists, choose <b>Download</b>.
+        </span>
       </div>
       <Section icon="scroll-unfurled" title="How to install it">
         <ol className="panel stack" style={{ listStyle: 'decimal', paddingLeft: 40 }}>
-          <li>Open this page on your phone and tap Download the app.</li>
-          <li>Open the file when it finishes. Android will ask whether your browser may install apps. Allow it for this once.</li>
-          <li>Tap Install, then Open. If Play Protect asks, choose to install anyway: it does not know this app yet.</li>
-          <li>When Jaskier asks about notifications, saying yes lets it announce new chapters.</li>
+          <li>
+            On your phone, tap <b>Download the app</b>, then <b>Download anyway</b>. Browsers ask this about apps from sites they have only just met.
+          </li>
+          <li>
+            Tap <b>Open</b> when it has finished. You can also find the file under Downloads in your browser’s menu.
+          </li>
+          <li>
+            The first time, Android says your browser is not allowed to install apps. Tap <b>Settings</b> and switch on <b>Allow from this source</b>.
+          </li>
+          <li>
+            Tap <b>Install</b>, then <b>Open</b>. If Play Protect offers to scan the app first, let it.
+          </li>
         </ol>
       </Section>
-      <Section icon="compass" title="Prefer the web?">
-        <div className="panel">
-          <p>The website does nearly everything the app does. Trimming silence and dependable downloads need the app, because browsers do not allow them.</p>
+      <Section icon="compass" title="Without a download">
+        <div className="panel stack">
+          <p>You can put this website on your home screen instead. It opens like an app and uses the same account. New-chapter alerts, the widget and silence trimming need the real app, and so do downloads for many shows.</p>
+          {offer ? (
+            <button className="btn" style={{ alignSelf: 'start' }} onClick={() => void install()}>
+              <Ui name="plus" />
+              Add it to my home screen
+            </button>
+          ) : (
+            <p className="small dim">
+              Choose <b>Add to Home screen</b> in your browser’s menu. On an iPhone it is under Share.
+            </p>
+          )}
         </div>
       </Section>
     </div>
   );
 }
-
 export function PrivacyPage() {
   return (
     <div style={{ maxWidth: 760, margin: '0 auto' }} className="stack">
@@ -655,7 +721,7 @@ export function PrivacyPage() {
           <b>Without an account,</b> everything you do stays in this browser or phone. There are no adverts, trackers or analytics services in Jaskier.
         </p>
         <p>
-          <b>With an account on a shared realm,</b> your email, profile, posts, letters and listening progress are stored by that realm’s operator so your devices can sync. Your page shows only what you put on it, plus totals such as hours and badges, and you choose who may see it.
+          <b>With an account on a shared realm,</b> your email, profile, posts, letters and listening progress are stored by that realm’s operator so your devices can sync. Your page shows only what you put on it, plus totals such as hours and badges, and you choose who may see it. On this website, that operator is the owner of <a className="link" href={REPO} target="_blank" rel="noopener noreferrer">the Jaskier project on GitHub</a>, and Supabase keeps the data in Frankfurt, Germany.
         </p>
         <p>
           <b>Who else hears from you.</b> Playing or opening a podcast contacts that podcast’s own host, exactly as any podcast app does. Searches and charts go to Apple’s podcast directory. Cover art comes from the host or from Apple.

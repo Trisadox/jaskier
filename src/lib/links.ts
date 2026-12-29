@@ -14,6 +14,22 @@ export function directRef(text: string): string | undefined {
   return /^https?:\/\/[^\s]+\.[^\s]+$/i.test(feed) ? `f${b64url.encode(feed)}` : undefined;
 }
 
+/** What a password letter lets its reader do: choose a new password, once. */
+export interface Pass {
+  access: string;
+  refresh: string;
+}
+
+/** The pass in a link from one of the realm's letters, or 'stale' when the link was used before or has run out. */
+export function passIn(url: string): Pass | 'stale' | undefined {
+  // The realm answers after the #, where our own pages live. Those always begin with a slash.
+  const q = new URLSearchParams(/#([^/].*)$/.exec(url)?.[1] ?? '');
+  const access = q.get('access_token');
+  const refresh = q.get('refresh_token');
+  if (access && refresh && q.get('type') === 'recovery') return { access, refresh };
+  return q.has('error_code') ? 'stale' : undefined;
+}
+
 /** The page inside the app that an opened website or jaskier:// link leads to. */
 export function pathOf(url: string): string | undefined {
   const inner = /#(\/.*)$/.exec(url)?.[1] ?? /^jaskier:\/\/(?:open(?=\/|$))?\/?(.*)$/i.exec(url)?.[1];

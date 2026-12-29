@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # to rebuild the website
 
 jobs:
   build:
@@ -59,3 +60,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Jaskier $GITHUB_REF_NAME" --generate-notes
           gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/jaskier.apk" --clobber
+          gh workflow run website.yml --ref main # the site hands out its own copy

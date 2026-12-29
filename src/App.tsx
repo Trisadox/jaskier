@@ -9,7 +9,7 @@ import { useSettings } from './lib/settings';
 import { refreshAll } from './lib/subs';
 import { fmtNum } from './lib/util';
 import { gatherNews, syncLedger, usePlayer } from './player/store';
-import { useRealm } from './realm';
+import { openLetter, useRealm } from './realm';
 import { Empty, Icon, RankTag, XpBar } from './ui/bits';
 import { Ceremonies, Toasts } from './ui/ceremony';
 import { Avatar } from './ui/heraldry';
@@ -230,7 +230,7 @@ function useHardware() {
         else void CapApp.minimizeApp();
       }),
       CapApp.addListener('appUrlOpen', ({ url }) => {
-        const path = pathOf(url);
+        const path = openLetter(url) ? '/account' : pathOf(url);
         if (!path) return;
         ui().openPlayer(false);
         void go(path);

@@ -318,4 +318,6 @@ export interface Settings {
   dice?: string;
   /** The hero has agreed to the house rules. */
   rulesOk?: boolean;
+  /** Asked about an account, the hero said not now. */
+  signLater?: boolean;
 }

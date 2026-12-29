@@ -71,7 +71,9 @@ export class PracticeRealm implements Realm {
   async resetPassword() {
     throw new Error('The practice realm keeps no passwords.');
   }
-  async setPassword() {}
+  async redeem() {
+    throw new Error('The practice realm keeps no passwords.');
+  }
   async deleteAccount() {
     await db.realm.clear();
     await setKV('practice:signedIn', false);

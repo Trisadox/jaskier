@@ -374,6 +374,12 @@ export function HeroPage() {
                   <Icon name="abacus" />
                   Chronicle
                 </Link>
+                {realm.info.kind === 'cloud' && (
+                  <Link className="btn" to={session ? '/account' : '/account?new=1'}>
+                    <Icon name="scroll-quill" />
+                    {session ? 'Account' : 'Make an account'}
+                  </Link>
+                )}
               </>
             ) : (
               <NeedsHero>

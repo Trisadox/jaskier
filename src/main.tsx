@@ -13,9 +13,13 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { loadHero } from './game/engine';
 import { isNative } from './lib/http';
+import './lib/install';
 import { refreshAll } from './lib/subs';
 import { startPlayer } from './player/store';
-import { startRealm } from './realm';
+import { openLetter, startRealm } from './realm';
+
+// Before the router starts, because it would take the pass for a page. No other pass may stay in the address either.
+if (openLetter(location.href) || location.hash.includes('access_token=')) history.replaceState(null, '', `${location.pathname}#/account`);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

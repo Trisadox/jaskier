@@ -2,13 +2,13 @@
 
 **A podcast app where every show is a quest.** Listen to audio drama, earn XP, climb from Porcelain to Platinum, and tell the tavern about it.
 
-[**Open the website**](https://trisadox.github.io/jaskier/) · [**Download for Android**](https://github.com/Trisadox/jaskier/releases/latest/download/jaskier.apk) (Android 8 or newer)
+[**Open the website**](https://trisadox.github.io/jaskier/) · [**Get the Android app**](https://trisadox.github.io/jaskier/#/download) (Android 8 or newer)
 
 ![The quest board, with podcasts pinned up as notices](docs/images/board.webp)
 
 ![Five phone screens: home, a show, the player, the Long Road map and the tavern](docs/images/phones.webp)
 
-> This is a test release. Until you [connect a realm](docs/CLOUD-SETUP.md), everything stays on your device and the people in the tavern are scripted characters, labelled NPC.
+> This is a test release. It works without an account, and then everything stays on your device. A free account carries your hero between the website and the app, and opens the tavern.
 
 ## What is in it
 
@@ -47,7 +47,7 @@ Prefer plain words? Turn on **Speak the common tongue** in the Workshop, and "Qu
 | Quests, XP, profile, tavern | Yes | Yes |
 | Plays with the screen off | Usually | Yes |
 | Downloads | If the show's host allows it | Yes |
-| Shows outside the built-in catalogue | If the host allows it, or with a realm connected | Yes |
+| Shows outside the built-in catalogue | Yes | Yes |
 | New-chapter alerts, widget, silence trimming | No | Yes |
 
 ## Run it yourself
@@ -97,6 +97,7 @@ cd android
 
 - Casting to a TV or speaker
 - A screen for moderators. Reports are handled in the Supabase dashboard for now
+- Password letters for everybody. They need [a mail service](docs/CLOUD-SETUP.md) first
 - Tested on Android 16 and 17 emulators, but not yet on a real phone, with Bluetooth or in a car
 - An iPhone app. The website works on iPhones
 

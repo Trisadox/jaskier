@@ -76,7 +76,7 @@ The hours are estimates at about 1,200 XP an hour. That is what somebody earns w
 
 **Podcasts come from RSS.** Nearly every show publishes a feed that any app may read. The exceptions are shows made for one platform only. Shows are found through [Apple's open directory](https://performance-partners.apple.com/search-api). Jaskier also reads the newer [Podcasting 2.0](https://github.com/Podcastindex-org/podcast-namespace) tags for chapters, transcripts and credits.
 
-**Browsers cannot read every feed.** A website may only read a feed if its host allows it, and many do not. The website therefore carries a catalogue of audio dramas that is rebuilt every night, and can use its own small feed reader once a realm is connected. The Android app has no such limit.
+**Browsers cannot read every feed.** A website may only read a feed if its host allows it, and many do not. The website therefore carries a catalogue of audio dramas that is rebuilt every night, and has a small feed reader of its own for everything else. The Android app has no such limit.
 
 **Playback uses [Media3](https://developer.android.com/media/media3/session/background-playback)**, Android's own media library. That is what gives you lock-screen controls, headset buttons and Android Auto.
 

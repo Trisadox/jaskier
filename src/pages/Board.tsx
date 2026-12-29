@@ -12,6 +12,7 @@ import { useSettings } from '../lib/settings';
 import { episodePath, podcastPath } from '../lib/share';
 import { dayKey, fmtNum, fmtSpan, hash32, rng, shuffle } from '../lib/util';
 import { usePlayer } from '../player/store';
+import { useRealm } from '../realm';
 import { Art, Empty, Icon, Section, Sheet, Ui } from '../ui/bits';
 import { Notice, PlayDisc, Shelf, ShowCard, TrackRow } from '../ui/cards';
 import { useAccepted, useAsync, useCatalog, useFestival, useFreshCounts, useSubs } from '../ui/hooks';
@@ -25,6 +26,32 @@ function greeting(name: string): string {
   const h = new Date().getHours();
   const hail = h < 5 ? 'Still awake' : h < 12 ? 'Good morning' : h < 18 ? 'Good day' : 'Good evening';
   return `${hail}, ${name}`;
+}
+
+/** A hero without an account lives on one device. Say so once, where it will be seen. */
+function SignInvitation() {
+  const { realm, session, ready } = useRealm();
+  const { signLater, set } = useSettings();
+  if (!ready || session || signLater || realm.info.kind !== 'cloud') return null;
+  return (
+    <div className="callout" style={{ marginBottom: 24, flexWrap: 'wrap', alignItems: 'center' }}>
+      <Icon name="scroll-quill" />
+      <span style={{ flex: '1 1 26ch' }}>
+        <b>This hero lives on this device only.</b> A free account keeps them safe and brings them along to your phone and the web.
+      </span>
+      <span className="row">
+        <Link className="btn primary small" to="/account?new=1&then=/">
+          Make an account
+        </Link>
+        <Link className="btn small" to="/account?then=/">
+          Sign in
+        </Link>
+        <button className="iconbtn" aria-label="Not now" onClick={() => set({ signLater: true })}>
+          <Ui name="close" />
+        </button>
+      </span>
+    </div>
+  );
 }
 
 export function BountyCard({ b, i = 0 }: { b: Bounty & { progress: number; done: boolean }; i?: number }) {
@@ -326,6 +353,7 @@ export function Board() {
         </div>
       </div>
 
+      <SignInvitation />
       {festival && (
         <Link to="/festival" className="festbanner">
           <Icon name={festival.icon} />

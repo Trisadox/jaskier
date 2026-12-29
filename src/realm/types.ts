@@ -1,4 +1,5 @@
 import type { Collection } from '../lib/db';
+import type { Pass } from '../lib/links';
 import type { Avatar, PodcastRef, Profile, Track } from '../lib/types';
 
 /** Where accounts, tavern talk and sync live. Pages only ever speak to this interface. */
@@ -139,7 +140,7 @@ export interface Realm {
   signIn: (o: { email: string; password: string }) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
-  setPassword: (password: string) => Promise<void>;
+  redeem: (pass: Pass, password: string) => Promise<void>;
   deleteAccount: () => Promise<void>;
   usernameFree: (name: string) => Promise<boolean>;
 

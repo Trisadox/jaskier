@@ -5,10 +5,11 @@ import { mergeDays, computeStats } from '../game/stats';
 import { alive, type Collection, COLLECTIONS, db, getKV, type OutboxRow, save, setKV } from '../lib/db';
 import { setFeedProxy, SITE } from '../lib/directory';
 import { fetchJson, isNative } from '../lib/http';
+import { type Pass, passIn } from '../lib/links';
 import { refreshAll } from '../lib/subs';
-import type { Profile, PublicBadge, Synced } from '../lib/types';
+import type { EpisodeState, Profile, PublicBadge, Subscription, Synced, Track } from '../lib/types';
 import { addDays, dayKey, debounce } from '../lib/util';
-import { usePlayer } from '../player/store';
+import { reorderQueue, usePlayer } from '../player/store';
 import { complain, ui } from '../ui/store';
 import { PracticeRealm } from './practice';
 import type { Realm, Rumour, Session, SyncRow } from './types';
@@ -24,6 +25,10 @@ interface RealmStore {
   syncing: boolean;
   syncedAt: number;
   syncError?: string;
+  /** Somebody came in through the link of a password letter. */
+  pass?: Pass | 'stale';
+  /** Who has signed in and had their things fetched. */
+  settled?: string;
 }
 
 export const useRealm = create<RealmStore>(() => ({
@@ -37,6 +42,13 @@ export const useRealm = create<RealmStore>(() => ({
 }));
 
 export const realm = () => useRealm.getState().realm;
+
+/** Keep the pass from a letter's link for the account page. False for every other address. */
+export function openLetter(url: string): boolean {
+  const pass = passIn(url);
+  if (pass) useRealm.setState({ pass });
+  return !!pass;
+}
 
 /* ----------------------------------------------------------- where is it? */
 
@@ -89,6 +101,7 @@ async function findConfig(): Promise<RealmConfig | null> {
 /* ------------------------------------------------------------------- start */
 
 let stopBells: (() => void) | undefined;
+let joining: Promise<void> | undefined;
 
 const checkBells = debounce(async () => {
   const { realm: r, session } = useRealm.getState();
@@ -112,12 +125,35 @@ async function enter(session: Session | null) {
   stopBells?.();
   stopBells = undefined;
   if (!session) {
-    useRealm.setState({ unread: 0, asking: 0 });
+    useRealm.setState({ unread: 0, asking: 0, settled: undefined });
     return;
   }
   stopBells = r.watchRavens(checkBells);
   checkBells();
-  if (r.info.kind === 'cloud' && was?.userId !== session.userId) await joinRealm(session);
+  try {
+    if (r.info.kind === 'cloud' && was?.userId !== session.userId) joining = joinRealm(session).finally(() => (joining = undefined));
+    await joining; // the same sign-in can be announced twice
+  } finally {
+    useRealm.setState({ settled: session.userId });
+  }
+}
+
+/** Waits until whoever just signed in is here with their belongings, or for as long as patience lasts. */
+export function arrived(patience = 20_000): Promise<void> {
+  const here = () => {
+    const { session, settled } = useRealm.getState();
+    return !!session && session.userId === settled;
+  };
+  if (here()) return Promise.resolve();
+  return new Promise((ok) => {
+    const done = () => {
+      stop();
+      clearTimeout(late);
+      ok();
+    };
+    const stop = useRealm.subscribe(() => here() && done());
+    const late = setTimeout(done, patience);
+  });
 }
 
 export async function startRealm(): Promise<void> {
@@ -143,6 +179,45 @@ export async function startRealm(): Promise<void> {
 
 /* -------------------------------------------------------------------- sync */
 
+interface Guest {
+  states: EpisodeState[];
+  subs: Subscription[];
+  queue: Track[];
+}
+
+/**
+ * The newest copy of a record wins, but what somebody tries out on a new phone before signing in is always newest. So it
+ * steps back behind everything the account already has: the hero's page, Up Next, places in chapters, settings of shows.
+ */
+async function stepBack(): Promise<Guest> {
+  const guest = { states: await db.states.toArray(), subs: await db.subs.toArray(), queue: (await db.queue.get('main'))?.tracks ?? [] };
+  const { profile } = useHero.getState();
+  if (profile) {
+    useHero.setState({ profile: { ...profile, updatedAt: 1 } });
+    await setKV('profile', { ...profile, updatedAt: 1 });
+  }
+  for (const table of [db.states, db.subs, db.queue] as Table<Synced, string>[]) await table.toCollection().modify({ updatedAt: 1 });
+  return guest;
+}
+
+/** After the account's own records are in: keep what is new to it, and whatever got further than it had. */
+async function catchUp(guest: Guest): Promise<void> {
+  const states = await db.states.bulkGet(guest.states.map((s) => s.id));
+  const kept = guest.states.map((mine, i) => {
+    const theirs = states[i];
+    if (!theirs || theirs.updatedAt === 1) return mine;
+    const further = !mine.deleted && !theirs.completed && (mine.completed || mine.position > theirs.position);
+    const starred = theirs.starred || mine.starred;
+    return further || starred !== theirs.starred ? { ...(further ? mine : theirs), starred } : undefined;
+  });
+  await save('states', ...kept.filter((s) => !!s));
+  const subs = await db.subs.bulkGet(guest.subs.map((s) => s.id));
+  await save('subs', ...guest.subs.filter((mine, i) => !subs[i] || subs[i].updatedAt === 1 || (subs[i].deleted && !mine.deleted)));
+  const line = (await db.queue.get('main'))?.tracks ?? [];
+  const known = new Set([...line.map((t) => t.id), usePlayer.getState().track?.id]);
+  await reorderQueue([...line, ...guest.queue.filter((t) => !known.has(t.id))]);
+}
+
 async function joinRealm(session: Session): Promise<void> {
   const owner = await getKV<string>('sync:user', '');
   if (owner && owner !== session.userId) {
@@ -156,17 +231,22 @@ async function joinRealm(session: Session): Promise<void> {
     await setKV('sync:cursor', 0);
     useHero.setState({ profile: null });
   }
-  if (owner !== session.userId) {
+  const guest = owner !== session.userId ? await stepBack() : undefined;
+  if (guest) {
     // Whatever was earned before signing in comes along.
     const now = Date.now();
     for (const collection of COLLECTIONS) {
       const ids = (await db[collection].toCollection().primaryKeys()) as string[];
       await db.outbox.bulkPut(ids.map((id): OutboxRow => ({ key: `${collection}|${id}`, collection, id, at: now })));
     }
-    await setKV('sync:user', session.userId);
     await setKV('sync:cursor', 0);
   }
   await pullAll();
+  if (guest) {
+    await catchUp(guest);
+    // Only now, so that a first visit cut short starts over instead of counting as done.
+    await setKV('sync:user', session.userId);
+  }
   const mine = useHero.getState().profile;
   const theirs = await realm().profile(session.username);
   const base = mine && (mine.id === session.userId || !owner) ? mine : (theirs ?? newProfile({ id: session.userId }));

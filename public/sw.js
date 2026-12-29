@@ -31,6 +31,7 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET' || url.origin !== location.origin || request.headers.has('range')) return;
   const scope = new URL(self.registration.scope).pathname;
   const path = url.pathname.slice(scope.length);
+  if (path.endsWith('.apk')) return; // the app itself goes straight to the browser's downloads
   if (path.startsWith('assets/')) {
     e.respondWith(caches.match(request).then((hit) => hit ?? fetch(request).then((r) => store(request, r))));
   } else if (request.mode === 'navigate' || /^(icons\/|catalog\/index|manifest)/.test(path)) {
