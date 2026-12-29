@@ -13,6 +13,7 @@ if (!url || !key) {
   secret = s.SECRET_KEY ?? s.SERVICE_ROLE_KEY;
 }
 
+const office = secret && createClient(url, secret, { auth: { persistSession: false } });
 const run = Date.now().toString(36);
 const client = () => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const ok = (r) => {
@@ -203,8 +204,7 @@ await test('blocking cuts both ways', async () => {
 await test('reports go in but only moderators can read them or take posts down', async () => {
   ok(await cy.from('reports').insert({ kind: 'thread', target: thread.id, reason: 'Spam' }));
   refused(await cy.from('reports').select('*'));
-  if (!secret) return;
-  const office = createClient(url, secret, { auth: { persistSession: false } });
+  if (!office) return;
   ok(await office.from('moderators').insert({ user_id: cy.id }));
   assert.ok(ok(await cy.from('reports').select('*')).length >= 1);
   ok(await cy.from('threads').update({ removed: true }).eq('id', thread.id));
@@ -231,6 +231,11 @@ await test('deleting an account removes everything it owned', async () => {
   assert.equal(ok(await anon.from('threads').select('id').eq('author', bo.id)).length, 0);
   assert.equal(ok(await anon.from('reviews').select('id').eq('author', bo.id)).length, 0);
   assert.ok((await client().auth.signInWithPassword({ email: `bo.${run}@example.com`, password: 'correct horse battery' })).error);
+  // A conversation stays for whoever is left in it, and goes with the last of them.
+  const talks = async () => ok(await office.from('conversations').select('id').eq('id', talk)).length;
+  if (office) assert.equal(await talks(), 1);
+  ok(await ana.rpc('leave_conversation', { conversation: talk }));
+  if (office) assert.equal(await talks(), 0, 'an empty conversation was left behind');
 });
 
 await test('the feed helper fetches feeds and nothing else', async () => {
