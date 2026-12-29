@@ -22,7 +22,8 @@ import { Board } from './pages/Board';
 import { Explore } from './pages/Explore';
 import { EpisodePage, PodcastPage } from './pages/Podcast';
 import { JournalPage, ListPage } from './pages/Journal';
-import { AccountPage, DownloadPage, PrivacyPage, SettingsPage, WelcomePage } from './pages/Settings';
+import { AccountPage } from './pages/Account';
+import { DownloadPage, PrivacyPage, SettingsPage, WelcomePage } from './pages/Settings';
 
 const tavern = () => import('./pages/Tavern');
 const TavernPage = lazy(async () => ({ default: (await tavern()).TavernPage }));

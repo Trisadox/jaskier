@@ -1,0 +1,19 @@
+<div style="display:none;max-height:0;overflow:hidden">Your code is {{ .Token }}. It works for one hour.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e9dfc8">
+  <tr>
+    <td align="center" style="padding:28px 12px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fbf3df;border:2px solid #8a6a3a;border-radius:10px">
+        <tr>
+          <td align="center" style="padding:28px 26px;color:#2c1a0c;font:17px/1.5 Georgia,'Times New Roman',serif">
+            <img src="{{ .SiteURL }}icons/icon-192.png" width="72" height="72" alt="Jaskier" style="border-radius:16px">
+            <h1 style="margin:14px 0 8px;color:#7d1a10;font-size:26px;line-height:1.2">Welcome to the guild</h1>
+            <p style="margin:0 0 16px">Type this code where you signed up:</p>
+            <p style="margin:0 0 22px;padding:12px 8px;background:#f0e2bd;border:1px dashed #8a6a3a;border-radius:8px;font:bold 30px/1.2 Consolas,Menlo,monospace;letter-spacing:5px">{{ .Token }}</p>
+            <p style="margin:0 0 14px;color:#5d4426;font-size:14px">Closed that page? <a href="{{ .SiteURL }}#/account" style="color:#7d1a10">Sign in to Jaskier</a> with your email and password, and it will ask for the code.</p>
+            <p style="margin:0;color:#5d4426;font-size:14px">The code works for one hour. If you did not sign up for Jaskier, ignore this email and nothing will happen.</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>

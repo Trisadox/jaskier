@@ -18,8 +18,9 @@ import { refreshAll } from './lib/subs';
 import { startPlayer } from './player/store';
 import { openLetter, startRealm } from './realm';
 
-// Before the router starts, because it would take the pass for a page. No other pass may stay in the address either.
-if (openLetter(location.href) || location.hash.includes('access_token=')) history.replaceState(null, '', `${location.pathname}#/account`);
+// Before the router starts, because it would take a letter's link for a page. No other token may stay in the address either.
+if (openLetter(location.href) || /access_token=|token_hash=/.test(location.hash)) history.replaceState(null, '', `${location.pathname}#/account`);
+addEventListener('hashchange', () => openLetter(location.href) && location.replace('#/account'));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -68,12 +68,13 @@ export class PracticeRealm implements Realm {
     await setKV('practice:signedIn', false);
     await this.announceSession();
   }
-  async resetPassword() {
-    throw new Error('The practice realm keeps no passwords.');
+  private async noLetters(): Promise<never> {
+    throw new Error('The practice realm keeps no passwords and sends no letters.');
   }
-  async redeem() {
-    throw new Error('The practice realm keeps no passwords.');
-  }
+  resend = this.noLetters;
+  confirm = this.noLetters;
+  resetPassword = this.noLetters;
+  redeem = this.noLetters;
   async deleteAccount() {
     await db.realm.clear();
     await setKV('practice:signedIn', false);

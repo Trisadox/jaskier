@@ -3,7 +3,7 @@ import { newProfile } from '../game/engine';
 import { getKV, setKV } from '../lib/db';
 import { SITE } from '../lib/directory';
 import { isNative } from '../lib/http';
-import type { Pass } from '../lib/links';
+import type { Proof } from '../lib/links';
 import type { Avatar, Banner, PodcastRef, Profile, Showcase } from '../lib/types';
 import { BOARDS, type Camp, type CampState, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type SyncRow, type Thread, type WallNote } from './types';
 
@@ -24,6 +24,7 @@ const PLAIN: Record<string, string> = {
 const CODES: Record<string, string> = {
   email_address_not_authorized: 'This realm cannot send letters to that address yet. Ask whoever runs it for help.',
   email_address_invalid: 'No letters can be sent to that address. Check it for a slip of the quill.',
+  otp_expired: 'That code is not right, or it has run out. Check it, or ask for another email.',
   over_email_send_rate_limit: 'Too many letters have gone out for now. Try again in an hour.',
   over_request_rate_limit: 'Too many knocks on the gate. Wait a few minutes and try again.',
 };
@@ -31,11 +32,13 @@ const CODES: Record<string, string> = {
 /** Supabase errors, reworded where the original would only puzzle people. */
 function check<R extends { data: unknown; error: { message: string; code?: string } | null }>(r: R): R['data'] {
   if (!r.error) return r.data;
-  const m = r.error.message;
-  if (r.error.code && CODES[r.error.code]) throw new Error(CODES[r.error.code]);
-  if (/fetch|network/i.test(m)) throw new Error('The realm cannot be reached right now.');
-  if (r.error.code === '42501' && /row-level security|permission denied/i.test(m)) throw new Error('You are not allowed to do that. You may need to sign in.');
-  throw new Error(PLAIN[m] ?? m);
+  const { message: m, code = '' } = r.error;
+  const seconds = /after (\d+) seconds?/.exec(m)?.[1];
+  let said = CODES[code] ?? PLAIN[m] ?? m;
+  if (seconds) said = `Another letter can go out in ${+seconds > 1 ? `${seconds} seconds` : 'a moment'}.`;
+  else if (/fetch|network/i.test(m)) said = 'The realm cannot be reached right now.';
+  else if (code === '42501' && /row-level security|permission denied/i.test(m)) said = 'You are not allowed to do that. You may need to sign in.';
+  throw Object.assign(new Error(said), { code });
 }
 
 export class CloudRealm implements Realm {
@@ -88,6 +91,19 @@ export class CloudRealm implements Realm {
     if (data.user && data.user.identities?.length === 0) throw new Error(PLAIN['User already registered']);
     return { confirmEmail: !data.session };
   }
+  async resend(email: string) {
+    check(await this.db.auth.resend({ type: 'signup', email, options: { emailRedirectTo: this.home() } }));
+  }
+  /**
+   * An address that signs up twice keeps what was typed the first time, perhaps by somebody else. The mailbox decides who
+   * is right, so what comes along with the code replaces it.
+   */
+  async confirm({ email, password, code, username, displayName }: { email: string; password: string; code: string; username?: string; displayName?: string }) {
+    const { auth } = await this.prove({ email, code }, 'email');
+    if (username) check(await auth.updateUser({ data: { username, display_name: displayName } }));
+    await this.setPassword(auth, password);
+    await this.signIn({ email, password });
+  }
   async signIn(o: { email: string; password: string }) {
     check(await this.db.auth.signInWithPassword(o));
   }
@@ -101,11 +117,29 @@ export class CloudRealm implements Realm {
   async resetPassword(email: string) {
     check(await this.post().auth.resetPasswordForEmail(email, { redirectTo: this.home() }));
   }
-  async redeem(pass: Pass, password: string) {
-    const { auth } = this.post();
-    check(await auth.setSession({ access_token: pass.access, refresh_token: pass.refresh }));
-    check(await auth.updateUser({ password }));
+  async redeem(proof: Proof, password: string) {
+    const { auth, email } = await this.prove(proof, 'recovery');
+    await this.setPassword(auth, password);
+    return email;
+  }
+  private async setPassword(auth: SupabaseClient['auth'], password: string) {
+    const r = await auth.updateUser({ password });
+    if (r.error?.code !== 'same_password') check(r);
     await auth.signOut({ scope: 'global' });
+    this.proven = undefined;
+  }
+  private proven?: { proof: string; auth: SupabaseClient['auth']; email: string };
+  /** Trades a proof for a session that serves this one purpose. A proof works once, so the session is kept for a second try. */
+  private async prove(proof: Proof, type: 'email' | 'recovery') {
+    const key = JSON.stringify(proof);
+    if (this.proven?.proof === key) return this.proven;
+    const { auth } = this.post();
+    const { user } = check(
+      'access' in proof
+        ? await auth.setSession({ access_token: proof.access, refresh_token: proof.refresh })
+        : await auth.verifyOtp('hash' in proof ? { token_hash: proof.hash, type } : { email: proof.email, token: proof.code, type }),
+    );
+    return (this.proven = { proof: key, auth, email: user?.email ?? '' });
   }
   /**
    * Only for letters. Their links must work on any device, while the main client insists on the browser that asked. It

@@ -1,7 +1,7 @@
 {
   "name": "jaskier",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "A gamified, fantasy-themed podcast app. Quests, ranks and tavern tales for people who love audio drama.",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "art": "node scripts/make-art.mjs",
     "catalog": "node scripts/build-catalog.mjs",
     "catalog:resolve": "node scripts/resolve-shows.mjs",
+    "mail": "node scripts/connect-mail.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:realm": "node supabase/tests/realm.test.mjs",

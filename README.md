@@ -97,7 +97,6 @@ cd android
 
 - Casting to a TV or speaker
 - A screen for moderators. Reports are handled in the Supabase dashboard for now
-- Password letters for everybody. They need [a mail service](docs/CLOUD-SETUP.md) first
 - Tested on Android 16 and 17 emulators, but not yet on a real phone, with Bluetooth or in a car
 - An iPhone app. The website works on iPhones
 

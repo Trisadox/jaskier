@@ -14,19 +14,21 @@ export function directRef(text: string): string | undefined {
   return /^https?:\/\/[^\s]+\.[^\s]+$/i.test(feed) ? `f${b64url.encode(feed)}` : undefined;
 }
 
-/** What a password letter lets its reader do: choose a new password, once. */
-export interface Pass {
-  access: string;
-  refresh: string;
-}
+/** What shows that somebody can open a mailbox: the code they typed from a letter, or what its link carried. */
+export type Proof = { email: string; code: string } | { hash: string } | { access: string; refresh: string };
 
-/** The pass in a link from one of the realm's letters, or 'stale' when the link was used before or has run out. */
-export function passIn(url: string): Pass | 'stale' | undefined {
-  // The realm answers after the #, where our own pages live. Those always begin with a slash.
+/** The proof in the link of a password letter, or 'stale' when the link was used before or has run out. */
+export function proofIn(url: string): Proof | 'stale' | undefined {
+  // It is all behind the #, which servers never see. Our own pages live there too, but always begin with a slash.
   const q = new URLSearchParams(/#([^/].*)$/.exec(url)?.[1] ?? '');
-  const access = q.get('access_token');
-  const refresh = q.get('refresh_token');
-  if (access && refresh && q.get('type') === 'recovery') return { access, refresh };
+  if (q.get('type') === 'recovery') {
+    const hash = q.get('token_hash');
+    if (hash) return { hash };
+    // Supabase's standard letter, from a realm that does not use ours.
+    const access = q.get('access_token');
+    const refresh = q.get('refresh_token');
+    if (access && refresh) return { access, refresh };
+  }
   return q.has('error_code') ? 'stale' : undefined;
 }
 

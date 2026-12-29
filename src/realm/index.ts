@@ -5,7 +5,7 @@ import { mergeDays, computeStats } from '../game/stats';
 import { alive, type Collection, COLLECTIONS, db, getKV, type OutboxRow, save, setKV } from '../lib/db';
 import { setFeedProxy, SITE } from '../lib/directory';
 import { fetchJson, isNative } from '../lib/http';
-import { type Pass, passIn } from '../lib/links';
+import { type Proof, proofIn } from '../lib/links';
 import { refreshAll } from '../lib/subs';
 import type { EpisodeState, Profile, PublicBadge, Subscription, Synced, Track } from '../lib/types';
 import { addDays, dayKey, debounce } from '../lib/util';
@@ -26,7 +26,7 @@ interface RealmStore {
   syncedAt: number;
   syncError?: string;
   /** Somebody came in through the link of a password letter. */
-  pass?: Pass | 'stale';
+  letter?: Proof | 'stale';
   /** Who has signed in and had their things fetched. */
   settled?: string;
 }
@@ -43,11 +43,11 @@ export const useRealm = create<RealmStore>(() => ({
 
 export const realm = () => useRealm.getState().realm;
 
-/** Keep the pass from a letter's link for the account page. False for every other address. */
+/** Keep what a letter's link carries for the account page. False for every other address. */
 export function openLetter(url: string): boolean {
-  const pass = passIn(url);
-  if (pass) useRealm.setState({ pass });
-  return !!pass;
+  const letter = proofIn(url);
+  if (letter) useRealm.setState({ letter });
+  return !!letter;
 }
 
 /* ----------------------------------------------------------- where is it? */

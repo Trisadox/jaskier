@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { FESTIVALS } from '../game/bounties';
 import { newProfile, randomCrest, setProfile, useHero } from '../game/engine';
@@ -9,14 +9,13 @@ import { writeOpml } from '../lib/formats';
 import { GUILDS } from '../lib/guilds';
 import { isNative } from '../lib/http';
 import { install, useInstall } from '../lib/install';
-import type { Pass } from '../lib/links';
 import { COUNTRIES, DEFAULTS, useSettings } from '../lib/settings';
 import { handOver } from '../lib/share';
 import { briefSoon, importOpml } from '../lib/subs';
 import type { Profile } from '../lib/types';
 import { dayKey, fmtAgo, plural } from '../lib/util';
 import { JaskierNative } from '../player/native';
-import { arrived, exportSave, importSave, saveConfig, savedConfig, syncNow, useRealm } from '../realm';
+import { exportSave, importSave, saveConfig, savedConfig, syncNow, useRealm } from '../realm';
 import { Danger, Icon, RankTag, Section, Switch, Ui } from '../ui/bits';
 import { useAsync, useOwns } from '../ui/hooks';
 import { useNames } from '../ui/names';
@@ -363,186 +362,6 @@ function About() {
   );
 }
 
-/* ----------------------------------------------------------------- account */
-
-export function AccountPage() {
-  const go = useNavigate();
-  const [params] = useSearchParams();
-  const { realm, session, pass } = useRealm();
-  const hero = useHero((s) => s.profile);
-  const cloud = realm.info.kind === 'cloud';
-  const [mode, setMode] = useState<'up' | 'in' | 'lost'>(pass ? 'lost' : params.has('new') || (hero && !cloud) ? 'up' : 'in');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [username, setUsername] = useState(hero && !hero.username.startsWith('traveller_') ? hero.username : '');
-  const [free, setFree] = useState<boolean>();
-  const [busy, setBusy] = useState(false);
-  const [letter, setLetter] = useState('');
-  const then = params.get('then') ?? '/hero';
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    setFree(undefined);
-    if (mode !== 'up' || !/^[a-z0-9_]{3,20}$/.test(username)) return;
-    const t = setTimeout(() => void realm.usernameFree(username).then(setFree, () => undefined), 350);
-    return () => clearTimeout(t);
-  }, [username, mode, realm]);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      if (mode === 'lost') {
-        await realm.resetPassword(email);
-        return setLetter('If that address has a hero, a letter is on its way with a link to choose a new password.');
-      }
-      if (mode === 'up') {
-        const r = await realm.signUp({ email, password, username, displayName: hero?.displayName && hero.displayName !== 'Nameless Traveller' ? hero.displayName : username });
-        if (r.confirmEmail) return setLetter('Almost there. Open the letter we sent to your email and follow its link, then sign in.');
-      } else await realm.signIn({ email, password });
-      await arrived();
-      if (here.current) void go(then);
-    } catch (err) {
-      complain(mode === 'up' ? 'The register would not take your name' : 'The gate stays shut', err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const renew = async (e: FormEvent, key: Pass) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await realm.redeem(key, password);
-      if (session) await realm.signOut();
-      useRealm.setState({ pass: undefined });
-      setPassword('');
-      setMode('in');
-      say('New password set', 'Come in with it here, and on your other devices.', 'key');
-    } catch (err) {
-      complain('That did not take', err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (pass && pass !== 'stale')
-    return (
-      <form className="panel fancy stack" style={{ maxWidth: 460, margin: '8vh auto' }} onSubmit={(e) => void renew(e, pass)}>
-        <h1 className="title">A new password</h1>
-        <p className="dim">Every device signed in to this hero will have to come in again with the new one.</p>
-        <input className="input" type="password" minLength={8} required autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="New password" />
-        <button className="btn primary" disabled={busy || !cloud}>
-          Set it
-        </button>
-      </form>
-    );
-
-  if (session && !busy)
-    return (
-      <div className="stack" style={{ maxWidth: 620, margin: '0 auto' }}>
-        <h1 className="title">Your account</h1>
-        <div className="panel stack">
-          <p>
-            Signed in as <b>@{session.username}</b>
-            {session.email ? <span className="dim"> ({session.email})</span> : null} in {realm.info.name.toLowerCase()}.
-          </p>
-          <div className="row wrap">
-            <Link className="btn primary" to="/hero">
-              See my page
-            </Link>
-            <button className="btn" onClick={() => void syncNow().then(() => realm.signOut()).then(() => say('Signed out', 'Your progress stays on this device.'))}>
-              Sign out
-            </button>
-          </div>
-        </div>
-        <div className="panel stack">
-          <b>Delete this account</b>
-          <p className="small dim">{cloud ? 'Removes your hero, posts, letters, reviews, pictures and synced progress from the realm for good. What is on this device stays until you erase it.' : 'Clears your practice posts and letters.'} There is no undo.</p>
-          <Danger ask="Delete everything?" onYes={() => void realm.deleteAccount().then(() => (say('Your account is gone', 'Safe roads, friend.'), void go('/')), (e) => complain('That did not work', e))}>
-            Delete my account
-          </Danger>
-        </div>
-      </div>
-    );
-
-  return (
-    <div style={{ maxWidth: 480, margin: '2vh auto' }} className="stack">
-      <div className="center stack" style={{ gap: 4 }}>
-        <Icon name="scroll-quill" className="gold" style={{ width: 64, height: 64 }} />
-        <h1 className="title">{mode === 'up' ? 'Sign the register' : mode === 'in' ? 'Welcome back' : 'Lost your key?'}</h1>
-        <p className="sub">{mode === 'up' ? 'One hero, on your phone and on the web.' : mode === 'in' ? 'The fire is lit and your seat is free.' : 'We will send a letter with a new one.'}</p>
-      </div>
-      {!cloud && (
-        <div className="callout">
-          <Icon name="wooden-sign" />
-          <span>
-            <b>Practice realm.</b> This hero lives on this device only, so no email or password is needed. <Link className="link" to="/settings?tab=realm">Connect a shared realm</Link> to sync between devices.
-          </span>
-        </div>
-      )}
-      {pass === 'stale' && !letter && (
-        <div className="callout">
-          <Icon name="envelope" />
-          <span>
-            <b>That link no longer opens anything.</b> Each one works once, and only for an hour. Ask for a fresh letter here.
-          </span>
-        </div>
-      )}
-      {letter ? (
-        <div className="panel stack center">
-          <Icon name="envelope" className="gold" style={{ width: 60, height: 60 }} />
-          <p>{letter}</p>
-          <button className="btn" onClick={() => (setLetter(''), setMode('in'))}>
-            Back to the gate
-          </button>
-        </div>
-      ) : (
-        <form className="panel fancy stack" onSubmit={(e) => void submit(e)}>
-          {mode === 'up' && (
-            <label className="field">
-              <span>Hero name, used in your page’s address</span>
-              <input className="input" required pattern="[a-z0-9_]{3,20}" placeholder="quiet_fox" value={username} onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20))} autoComplete="username" autoCapitalize="none" />
-              {free !== undefined && <span style={{ color: free ? 'var(--good)' : 'var(--bad)' }}>{free ? 'That name is free' : 'That name is taken'}</span>}
-            </label>
-          )}
-          {cloud && (
-            <label className="field">
-              <span>Email</span>
-              <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-            </label>
-          )}
-          {cloud && mode !== 'lost' && (
-            <label className="field">
-              <span>Password</span>
-              <input className="input" type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} />
-            </label>
-          )}
-          <button className="btn primary wide" disabled={busy || (mode === 'up' && free === false)}>
-            {busy ? 'One moment' : mode === 'up' ? 'Create my hero' : mode === 'in' ? 'Come in' : 'Send the letter'}
-          </button>
-          <div className="row wrap small" style={{ justifyContent: 'space-between' }}>
-            <button type="button" className="link" onClick={() => setMode(mode === 'up' ? 'in' : 'up')}>
-              {mode === 'up' ? 'I already have a hero' : 'I am new here'}
-            </button>
-            {cloud && mode === 'in' && (
-              <button type="button" className="link" onClick={() => setMode('lost')}>
-                Forgot my password
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-    </div>
-  );
-}
-
 /* ----------------------------------------------------------------- welcome */
 
 export function WelcomePage() {
@@ -721,7 +540,7 @@ export function PrivacyPage() {
           <b>Without an account,</b> everything you do stays in this browser or phone. There are no adverts, trackers or analytics services in Jaskier.
         </p>
         <p>
-          <b>With an account on a shared realm,</b> your email, profile, posts, letters and listening progress are stored by that realm’s operator so your devices can sync. Your page shows only what you put on it, plus totals such as hours and badges, and you choose who may see it. On this website, that operator is the owner of <a className="link" href={REPO} target="_blank" rel="noopener noreferrer">the Jaskier project on GitHub</a>, and Supabase keeps the data in Frankfurt, Germany.
+          <b>With an account on a shared realm,</b> your email, profile, posts, letters and listening progress are stored by that realm’s operator so your devices can sync. Your page shows only what you put on it, plus totals such as hours and badges, and you choose who may see it. On this website, that operator is the owner of <a className="link" href={REPO} target="_blank" rel="noopener noreferrer">the Jaskier project on GitHub</a>, and Supabase keeps the data in Frankfurt, Germany. The emails that confirm your address or reset your password are sent through Gmail.
         </p>
         <p>
           <b>Who else hears from you.</b> Playing or opening a podcast contacts that podcast’s own host, exactly as any podcast app does. Searches and charts go to Apple’s podcast directory. Cover art comes from the host or from Apple.

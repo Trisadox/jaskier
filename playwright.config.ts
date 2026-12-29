@@ -10,7 +10,8 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173/',
     channel: 'chrome',
-    launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] },
+    // Without the last one, a media key pressed on this computer would pause the tests.
+    launchOptions: { args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-features=HardwareMediaKeyHandling'] },
     trace: 'retain-on-failure',
     serviceWorkers: 'block', // it would fetch the real catalogue behind the tests' back
   },

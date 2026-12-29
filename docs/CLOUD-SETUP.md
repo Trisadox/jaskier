@@ -6,19 +6,18 @@ This page is for whoever looks after that realm, and for people who want one of 
 
 ## Looking after it
 
-### Before inviting many people: a mail service
+### Who has signed up
 
-Two things are set for testing:
+In the dashboard, **Authentication → Users** lists everybody with an account. *Waiting for verification* means that the address has not been confirmed yet. Until then there is no hero, and the name they chose is still free.
 
-- **Confirm email is off**, so people can sign in straight away.
-- **Password letters only reach members of the Supabase team**, at most two an hour. Supabase's built-in mailer works that way. Anybody else who forgets their password is told that no letter can be sent.
+### The emails
 
-Both are solved by adding a mail service, such as Resend, Brevo or Postmark, under **Authentication → Emails → SMTP Settings** in the dashboard. Then:
+Jaskier sends two: a code that confirms a new address, and a code with a link for a new password. They go out through a Gmail account made for this.
 
-1. In `supabase/config.jsonc`, under `remotes.production`, set `enable_confirmations` to `true`.
-2. Run `npx supabase config diff` to see what will change, then `npx supabase config push`.
-
-With a mail service the letters can also have a design of their own, which the free plan does not allow without one.
+- **Limits.** Gmail sends 500 emails a day. The realm sends at most 30 an hour, set by `email_sent` in `supabase/config.jsonc`, and one a minute to each address.
+- **If the emails stop,** look at the app password first. Google cancels it when the password of the account itself is changed.
+- **To use a new app password or another Gmail account,** run `npm run mail`, then `npx supabase config push`. The app password is kept in `supabase/.env` on that computer and by Supabase, never in this repository.
+- **To change what the emails say,** edit `supabase/templates`, then run `npx supabase config push`.
 
 ### When somebody reports a post
 
@@ -45,6 +44,7 @@ A row appears in the `reports` table. There is no screen for this in the app yet
 ### Before a public launch
 
 - **Move the website off GitHub Pages.** GitHub [asks people not to use Pages for sensitive exchanges such as passwords](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits). Passwords go straight to Supabase over HTTPS, but use a host meant for this, on your own domain. The `dist` folder works on any static host.
+- **Send the emails from your own domain.** A mail service such as Resend, Brevo or Postmark sends more of them, and they are less likely to land among the spam. Put its server in the `smtp` part of `supabase/config.jsonc`, then run `npm run mail` and `npx supabase config push`.
 - **Write a privacy policy that names a responsible person.** The one in the app says what is stored and where.
 - **Plan for moderation.** Google Play requires apps with public posts to act on reports.
 
@@ -61,6 +61,7 @@ You need [Node 24 or newer](https://nodejs.org) and a copy of this repository.
    npx supabase login
    npx supabase link --project-ref <ref>
    npx supabase db push --remote                          # tables and access rules
+   npm run mail                                           # asks for the Gmail account that sends the emails
    npx supabase config push                               # sign-in settings
    npx supabase functions deploy feed --use-api --no-verify-jwt
    ```
@@ -92,4 +93,6 @@ REALM=1 npx playwright test realm        # PowerShell: $env:REALM=1; npx playwri
 
 `npx supabase stop` shuts it down.
 
-Set `REALM_URL` and `REALM_KEY` to run both against an online project. They leave test accounts at `@example.com` behind, so delete those under **Authentication → Users** afterwards.
+The emails of this realm go nowhere. Read them at [127.0.0.1:54324](http://127.0.0.1:54324).
+
+Set `REALM_URL`, `REALM_KEY` and `REALM_SECRET` to run both against an online project. No emails are sent then, but test accounts at `@example.com` are left behind, so delete those under **Authentication → Users** afterwards.

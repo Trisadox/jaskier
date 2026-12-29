@@ -1,5 +1,5 @@
 import type { Collection } from '../lib/db';
-import type { Pass } from '../lib/links';
+import type { Proof } from '../lib/links';
 import type { Avatar, PodcastRef, Profile, Track } from '../lib/types';
 
 /** Where accounts, tavern talk and sync live. Pages only ever speak to this interface. */
@@ -137,10 +137,16 @@ export interface Realm {
   session: () => Promise<Session | null>;
   onSession: (fn: (s: Session | null) => void) => () => void;
   signUp: (o: { email: string; password: string; username: string; displayName: string }) => Promise<{ confirmEmail: boolean }>;
+  /** Sends the code that confirms a new address once more. */
+  resend: (email: string) => Promise<void>;
+  /** Confirms a new address and signs in. The names are those just typed to sign up, if that was here and now. */
+  confirm: (o: { email: string; password: string; code: string; username?: string; displayName?: string }) => Promise<void>;
+  /** Fails with the code `email_not_confirmed` while the address waits for its letter to be answered. */
   signIn: (o: { email: string; password: string }) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
-  redeem: (pass: Pass, password: string) => Promise<void>;
+  /** Sets a new password, signs out every device and answers with the address. */
+  redeem: (proof: Proof, password: string) => Promise<string>;
   deleteAccount: () => Promise<void>;
   usernameFree: (name: string) => Promise<boolean>;
 

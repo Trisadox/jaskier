@@ -1,19 +1,21 @@
 // Checks the realm's security rules and sync against a running Supabase stack.
 //   npx supabase start && npm run test:realm
-// Uses REALM_URL and REALM_KEY when set, otherwise asks the local CLI.
+// Uses REALM_URL, REALM_KEY and REALM_SECRET when all are set, otherwise asks the local CLI.
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
+import { letterTo } from './mailbox.ts';
 
 let { REALM_URL: url, REALM_KEY: key, REALM_SECRET: secret } = process.env;
-if (!url || !key) {
+const local = !url || !key || !secret;
+if (local) {
   const s = JSON.parse(execSync('npx supabase status -o json', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
   url = s.API_URL;
   key = s.PUBLISHABLE_KEY ?? s.ANON_KEY;
   secret = s.SECRET_KEY ?? s.SERVICE_ROLE_KEY;
 }
 
-const office = secret && createClient(url, secret, { auth: { persistSession: false } });
+const office = createClient(url, secret, { auth: { persistSession: false } });
 const run = Date.now().toString(36);
 const client = () => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const ok = (r) => {
@@ -23,9 +25,12 @@ const ok = (r) => {
 /** Row level security hides or refuses; either way nothing may come back or change. */
 const refused = (r) => assert.ok(r.error || !r.data || (Array.isArray(r.data) && !r.data.length), `expected refusal, got ${JSON.stringify(r.data)}`);
 
+/** Made by the office and confirmed at once, so that no letter goes out to an address that does not exist. */
 async function hero(name) {
   const c = client();
-  const { user } = ok(await c.auth.signUp({ email: `${name}.${run}@example.com`, password: 'correct horse battery', options: { data: { username: `${name}_${run}`.slice(0, 20), display_name: name } } }));
+  const who = { email: `${name}.${run}@example.com`, password: 'correct horse battery' };
+  const { user } = ok(await office.auth.admin.createUser({ ...who, email_confirm: true, user_metadata: { username: `${name}_${run}`.slice(0, 20), display_name: name } }));
+  ok(await c.auth.signInWithPassword(who));
   await c.realtime.setAuth();
   return Object.assign(c, { id: user.id, name });
 }
@@ -53,6 +58,32 @@ await test('signing up creates a profile with the chosen name, and names are uni
   assert.equal(ok(await anon.rpc('username_free', { name: 'no spaces' })), false);
   assert.equal(ok(await anon.rpc('username_free', { name: `new_${run}` })), true);
 });
+
+if (local)
+  await test('an address has to be confirmed first, and until then the name stays free', async () => {
+    const email = `dov.${run}@example.com`;
+    const nameOf = async (id) => ok(await office.from('profiles').select('username, display_name').eq('id', id))[0];
+    const dov = client();
+    // Somebody else was there first, with the wrong address.
+    const { user, session } = ok(await client().auth.signUp({ email, password: 'not the right one', options: { data: { username: `rude_${run}`, display_name: 'Rude' } } }));
+    assert.equal(session, null);
+    assert.equal((await client().auth.signInWithPassword({ email, password: 'not the right one' })).error?.code, 'email_not_confirmed');
+    assert.equal(await nameOf(user.id), undefined);
+    assert.equal(ok(await anon.rpc('username_free', { name: `rude_${run}` })), true);
+    const { code } = await letterTo(email);
+    assert.equal((await dov.auth.verifyOtp({ email, token: code === '12345678' ? '87654321' : '12345678', type: 'email' })).error?.code, 'otp_expired');
+    ok(await dov.auth.verifyOtp({ email, token: code, type: 'email' }));
+    assert.equal((await nameOf(user.id)).username, `rude_${run}`);
+    // The owner's own names win, until the page has been edited.
+    ok(await dov.auth.updateUser({ data: { username: `dov_${run}`, display_name: 'Dov' } }));
+    assert.deepEqual(await nameOf(user.id), { username: `dov_${run}`, display_name: 'Dov' });
+    ok(await dov.auth.updateUser({ data: { username: `ana_${run}` } }));
+    assert.match((await nameOf(user.id)).username, /^ana_.+_.{4}$/, 'a taken name must not be handed out twice');
+    ok(await dov.rpc('publish_profile', { display_name: 'Dov', data: {}, visibility: 'public', ravens: 'everyone', edited_at: 1000 }));
+    const kept = await nameOf(user.id);
+    ok(await dov.auth.updateUser({ data: { username: `late_${run}` } }));
+    assert.deepEqual(await nameOf(user.id), kept);
+  });
 
 await test('nobody can write a profile, XP or moderator row directly', async () => {
   refused(await ana.from('profiles').update({ xp: 999999 }).eq('id', ana.id).select());
@@ -204,7 +235,6 @@ await test('blocking cuts both ways', async () => {
 await test('reports go in but only moderators can read them or take posts down', async () => {
   ok(await cy.from('reports').insert({ kind: 'thread', target: thread.id, reason: 'Spam' }));
   refused(await cy.from('reports').select('*'));
-  if (!office) return;
   ok(await office.from('moderators').insert({ user_id: cy.id }));
   assert.ok(ok(await cy.from('reports').select('*')).length >= 1);
   ok(await cy.from('threads').update({ removed: true }).eq('id', thread.id));
@@ -233,9 +263,9 @@ await test('deleting an account removes everything it owned', async () => {
   assert.ok((await client().auth.signInWithPassword({ email: `bo.${run}@example.com`, password: 'correct horse battery' })).error);
   // A conversation stays for whoever is left in it, and goes with the last of them.
   const talks = async () => ok(await office.from('conversations').select('id').eq('id', talk)).length;
-  if (office) assert.equal(await talks(), 1);
+  assert.equal(await talks(), 1);
   ok(await ana.rpc('leave_conversation', { conversation: talk }));
-  if (office) assert.equal(await talks(), 0, 'an empty conversation was left behind');
+  assert.equal(await talks(), 0, 'an empty conversation was left behind');
 });
 
 await test('the feed helper fetches feeds and nothing else', async () => {
