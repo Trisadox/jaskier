@@ -1,18 +1,18 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Reorder, useDragControls } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { deed, useHero } from '../game/engine';
 import { db, save } from '../lib/db';
 import type { Cue } from '../lib/formats';
 import { loadTranscript, pickTranscript } from '../lib/formats';
 import { isNative } from '../lib/http';
-import { markOf } from '../lib/marks';
+import { isNoted, type Mark, markOf } from '../lib/marks';
 import { useSettings } from '../lib/settings';
 import { episodePath, podcastPath, shareTrack } from '../lib/share';
 import type { Track } from '../lib/types';
 import { fmtClock, fmtNum, fmtSpan, plural } from '../lib/util';
-import { careChanged, clearQueue, dequeue, endHere, newId, playNext, playTrack, reorderQueue, restOfShow, seek, seekBy, setPlayback, setSkips, setSleep, stop, toggle, usePlayer } from '../player/store';
+import { careChanged, clearQueue, dequeue, endHere, lastEnding, newId, playNext, playTrack, reorderQueue, restOfShow, seek, seekBy, setOutro, setPlayback, setSkips, setSleep, stop, stopsShort, toggle, undoEnding, usePlayer } from '../player/store';
 import { Art, Empty, Icon, Notes, Sheet, Slider, Switch, Ui } from './bits';
 import { finishNow } from './cards';
 import { useNames } from './names';
@@ -182,18 +182,43 @@ function SpeedSheet({ close }: { close: () => void }) {
   );
 }
 
+function Undoable({ undo, children }: { undo: () => void; children: ReactNode }) {
+  return (
+    <div className="callout" style={{ alignItems: 'center' }}>
+      <Icon name="theater-curtains" />
+      <span className="grow">{children}</span>
+      <button className="btn small" onClick={undo}>
+        Undo
+      </button>
+    </div>
+  );
+}
+
 /** What to leave out, and what is known about this chapter. */
 function SkipSheet({ close }: { close: () => void }) {
   const { track, skipAds, skipCredits, adverts, credits, sealed, duration } = usePlayer();
   const sub = useLiveQuery(() => (track ? db.subs.get(track.podcastId) : undefined), [track?.podcastId]);
+  const last = useLiveQuery(lastEnding);
+  const [mark, setMark] = useState<Mark>();
   const [noted, setNoted] = useState(false);
   useEffect(() => {
+    setMark(undefined);
     setNoted(false);
-    if (track) void markOf(track).then((mark) => setNoted(Boolean(mark)));
+    if (!track) return;
+    let here = true;
+    void markOf(track).then((m) => here && setMark(m));
+    void isNoted(track.podcastId).then((n) => here && setNoted(n));
+    return () => void (here = false);
   }, [track?.id]);
   if (!track) return null;
   const mine = sub && !sub.deleted ? sub : undefined;
   const own = mine?.settings.skipOutro;
+  const fresh = last?.track.podcastId === track.podcastId && last.rule?.outro === own;
+  const rest = restOfShow();
+  // Then the switch is all it takes, unless it is on and the credits have begun without being recognized.
+  const known = credits !== null || (!sealed && !!mark && (!skipCredits || rest > mark[0] - 5));
+  const early = rest < 2 || rest > duration / 2;
+  const stops = (seconds: number) => stopsShort(seconds, skipCredits && noted);
   const found = adverts.reduce((t, [from, to]) => t + to - from, 0);
   return (
     <Sheet title="Only the story" close={close}>
@@ -216,33 +241,49 @@ function SkipSheet({ close }: { close: () => void }) {
           {found > 0 && <li>{`${plural(adverts.length, 'advert break')} found in this chapter, ${fmtSpan(found)} in all.`}</li>}
           {credits !== null ? (
             <li>
-              The story ends at {fmtClock(credits)}, {fmtClock(duration - credits)} before the recording does.
+              The story ends at {fmtClock(credits)}, {fmtClock(duration - credits)} before the recording does.{!skipCredits && ' Turn on “Skip the credits” to leave out the rest.'}
             </li>
-          ) : noted ? (
-            <li>It is known where this story ends. The exact moment shows up here once that part of the recording has been loaded.</li>
-          ) : own ? (
-            <li className="row">
-              <span className="grow">This show stops {fmtClock(own)} before its end, as you told it to.</span>
-              <button className="link" onClick={() => void save('subs', { ...mine, settings: { ...mine.settings, skipOutro: undefined } }).then(() => careChanged())}>
-                Forget that
-              </button>
-            </li>
+          ) : mark ? (
+            <li>It is known where this story ends. {skipCredits ? 'The exact moment shows up here once that part of the recording has been loaded.' : 'Turn on “Skip the credits” to leave out the rest.'}</li>
           ) : (
-            skipCredits && <li>Nobody has noted yet where this story ends. When the credits begin, press the button below, and every chapter of this show will stop at the same distance from its end.</li>
+            skipCredits && !own && <li>Nobody has noted yet where this story ends.</li>
           )}
         </ul>
       )}
-      <button
-        className="btn"
-        disabled={restOfShow() < 2 || restOfShow() > duration / 2}
-        onClick={() => {
-          close();
-          void endHere();
-        }}
-      >
-        <Icon name="theater-curtains" />
-        The tale ends here
-      </button>
+      {last && (
+        <Undoable
+          undo={() => {
+            close();
+            void undoEnding();
+          }}
+        >
+          You ended <b>{last.track.title}</b> at {fmtClock(last.position)}.{own && fresh ? ` Since then every chapter of this show ${stops(own)}.` : ''}
+        </Undoable>
+      )}
+      {own && !fresh && <Undoable undo={() => void setOutro(track.podcastId).then(careChanged)}>As set here or in its settings, every chapter of this show {stops(own)}.</Undoable>}
+      {!known && (
+        <div className="stack" style={{ gap: 6 }}>
+          <button
+            className="btn"
+            disabled={early}
+            onClick={() => {
+              close();
+              void endHere();
+            }}
+          >
+            <Icon name="theater-curtains" />
+            The tale ends here
+          </button>
+          <p className="small dim">
+            For the moment when the credits begin.{' '}
+            {early
+              ? 'It can only be pressed in the second half of a chapter.'
+              : mine
+                ? `This ends the chapter, and from then on every chapter of ${track.podcastTitle} ${stops(rest)}. You can undo that.`
+                : 'This ends the chapter. The others only stop at the same place if you accept the quest first.'}
+          </p>
+        </div>
+      )}
       <p className="small dim">{mine?.settings.skipAds !== undefined || mine?.settings.skipCredits !== undefined ? `${track.podcastTitle} has rules of its own. Change them in its settings.` : 'The switches count for every show. In the settings of a show you can make an exception.'}</p>
     </Sheet>
   );

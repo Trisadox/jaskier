@@ -17,6 +17,7 @@
 - Story order by default, with trailers and promos kept apart
 - The next chapter begins by itself. So does the one after it
 - Skips the adverts that a host put into a recording, and the credits once the story is over. Two switches, both off at first
+- Where nobody knows yet how a story ends, one tap ends its chapters there, and another one takes that back
 - Speed, loudness up to 400%, silence trimming and intro skipping, for each show
 - Up Next, playlists, bookmarks with notes, chapters, transcripts and a sleep timer that fades out
 - Downloads one chapter, everything you have not heard, or the whole show, and deletes each one after listening if you like

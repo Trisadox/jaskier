@@ -226,7 +226,7 @@ async function joinRealm(session: Session): Promise<void> {
       for (const c of COLLECTIONS) await db[c].clear();
       await db.outbox.clear();
       await db.slices.clear();
-      for (const k of ['profile', 'fate', 'now', 'crestMade', 'announced']) await db.kv.delete(k);
+      for (const k of ['profile', 'fate', 'now', 'ending', 'crestMade', 'announced']) await db.kv.delete(k);
     });
     await setKV('sync:cursor', 0);
     useHero.setState({ profile: null });

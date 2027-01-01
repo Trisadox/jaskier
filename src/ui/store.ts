@@ -29,7 +29,8 @@ interface UiStore {
   toasts: Toast[];
   ceremonies: Ceremony[];
   playerOpen: boolean;
-  toast: (t: Omit<Toast, 'id'>) => void;
+  /** Shows a message, and tells its id. */
+  toast: (t: Omit<Toast, 'id'>) => string;
   dismiss: (id: string) => void;
   celebrate: (c: Ceremony) => void;
   nextCeremony: () => void;
@@ -42,8 +43,12 @@ export const useUi = create<UiStore>((set, get) => ({
   playerOpen: false,
   toast: (t) => {
     const toast = { ...t, id: uid() };
-    set({ toasts: [...get().toasts.slice(-3), toast] });
-    setTimeout(() => get().dismiss(toast.id), t.tone === 'bad' || t.act ? 7000 : 4600);
+    const toasts = [...get().toasts, toast];
+    // When it gets crowded, whatever can still be acted upon stays the longest.
+    if (toasts.length > 4) toasts.splice(Math.max(0, get().toasts.findIndex((x) => !x.act)), 1);
+    set({ toasts });
+    setTimeout(() => get().dismiss(toast.id), t.act ? 10_000 : t.tone === 'bad' ? 7000 : 4600);
+    return toast.id;
   },
   dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
   celebrate: (c) => set({ ceremonies: [...get().ceremonies, c] }),
@@ -52,6 +57,6 @@ export const useUi = create<UiStore>((set, get) => ({
 }));
 
 export const ui = () => useUi.getState();
-export const say = (title: string, text?: string, icon = 'scroll-unfurled') => ui().toast({ icon, title, text });
+export const say = (title: string, text?: string, icon = 'scroll-unfurled') => void ui().toast({ icon, title, text });
 export const complain = (title: string, error?: unknown) =>
-  ui().toast({ icon: 'cracked-shield', title, text: error instanceof Error ? error.message : typeof error === 'string' ? error : undefined, tone: 'bad' });
+  void ui().toast({ icon: 'cracked-shield', title, text: error instanceof Error ? error.message : typeof error === 'string' ? error : undefined, tone: 'bad' });

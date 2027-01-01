@@ -69,6 +69,8 @@ export class WebEngine {
   /** What the listener asked for while a recording is being opened, when the audio element does not know it yet. */
   private wanted = false;
   private opening = false;
+  /** The audio element still holds the recording that played before this one, so nothing it says counts. */
+  private stale = false;
 
   constructor(private host: EngineHost) {
     this.attach(new Audio());
@@ -81,10 +83,11 @@ export class WebEngine {
     this.wires = new AbortController();
     const { signal } = this.wires;
     const { host } = this;
-    const on = (type: keyof HTMLMediaElementEventMap, fn: () => void) => a.addEventListener(type, fn, { signal });
+    const on = (type: keyof HTMLMediaElementEventMap, fn: () => void) => a.addEventListener(type, () => this.stale || fn(), { signal });
     this.audio = a;
     a.preload = 'metadata';
     on('loadedmetadata', () => {
+      if (this.opening) return;
       if (this.pendingStart > 0 && this.pendingStart < (a.duration || Infinity) - 5) a.currentTime = this.pendingStart;
       this.pendingStart = 0;
       this.lastPos = a.currentTime;
@@ -128,6 +131,8 @@ export class WebEngine {
 
   private tick() {
     const a = this.audio;
+    // A recording that is not there yet always claims to be at its beginning.
+    if (!a.readyState) return;
     const pos = a.currentTime;
     const step = pos - this.lastPos;
     if (!a.paused && !this.seeking && step > 0 && step < 12) {
@@ -226,6 +231,8 @@ export class WebEngine {
     try {
       const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
       if (!r.ok || !r.body) return undefined;
+      // Somebody has moved on meanwhile, and what is read from now on would be taken for their recording.
+      if (this.track !== track) return void r.body.cancel();
       void this.read(track, r, Number(r.headers.get('content-length')) || 0);
       return r.url || url;
     } catch {
@@ -255,6 +262,7 @@ export class WebEngine {
   finish() {
     if (this.ended) return;
     this.ended = true;
+    this.wanted = false;
     this.flush();
     this.audio.pause();
     if (this.sleep.mode === 'episode') {
@@ -309,10 +317,15 @@ export class WebEngine {
   async start(track: NativeTrack, autoplay: boolean) {
     this.flush();
     const a = this.audio;
+    if (this.track?.id !== track.id) {
+      this.stale = true;
+      a.pause();
+    }
     this.ended = false;
     this.wanted = autoplay;
     this.opening = true;
     this.track = track;
+    this.pendingStart = this.lastPos = track.startAt > 0 ? track.startAt : track.skipIntro;
     this.reading?.abort();
     this.report = undefined;
     this.spared = [];
@@ -323,8 +336,6 @@ export class WebEngine {
     const saved = await db.downloads.get(track.id);
     if (this.track !== track) return;
     if (saved?.blob) this.objectUrl = URL.createObjectURL(saved.blob);
-    this.pendingStart = track.startAt > 0 ? track.startAt : track.skipIntro;
-    this.lastPos = this.pendingStart;
     this.host.onState({ position: this.pendingStart, duration: track.duration, buffering: autoplay, buffered: 0, error: undefined });
     let url = this.objectUrl ?? track.url.replace(/^http:\/\//i, location.protocol === 'https:' ? 'https://' : 'http://');
     if (saved?.blob) void this.read(track, saved.blob, saved.blob.size);
@@ -341,6 +352,7 @@ export class WebEngine {
     if (this.wantCors) a.crossOrigin = 'anonymous';
     else a.removeAttribute('crossorigin');
     a.src = url;
+    this.stale = false;
     a.playbackRate = track.speed;
     a.defaultPlaybackRate = track.speed;
     if (track.volume > 1) this.amplify(track.volume);
@@ -351,6 +363,7 @@ export class WebEngine {
   async play() {
     this.ended = false;
     this.wanted = true;
+    if (this.opening) return this.host.onState({ playing: true, buffering: true });
     if (this.track && this.curious(this.track)) return this.start({ ...this.track, startAt: this.lastPos }, true);
     void this.graph?.ctx.resume();
     if (this.audio.error && this.track) {
@@ -366,6 +379,7 @@ export class WebEngine {
   pause() {
     this.wanted = false;
     this.audio.pause();
+    if (this.opening) this.host.onState({ playing: false, buffering: false });
   }
 
   /** With `listen` the advert or the credits at that position are played this time, whatever the settings say. */
@@ -376,11 +390,13 @@ export class WebEngine {
       if (this.report?.adverts.some((s) => to >= s.from - 0.1 && to < s.to)) this.spared.push(to);
       else this.whole = true;
     }
-    if (this.audio.readyState === 0) {
+    const there = this.audio.readyState > 0;
+    if (this.opening || !there) {
       this.pendingStart = to;
       this.lastPos = to;
       this.host.onState({ position: to });
-    } else this.audio.currentTime = Math.max(0, end ? Math.min(to, end - 0.5) : to);
+    }
+    if (there && !this.stale) this.audio.currentTime = Math.max(0, end ? Math.min(to, end - 0.5) : to);
   }
 
   playback(patch: Partial<Pick<NativeTrack, 'speed' | 'trimSilence' | 'volume' | 'skipAds' | 'skipCredits'>>) {
@@ -394,7 +410,7 @@ export class WebEngine {
     }
     // Both need the recording to be opened in another way than it was.
     const louder = track.volume > 1 && !this.graph;
-    if (louder || this.curious(track)) void this.start({ ...track, startAt: this.pendingStart || this.audio.currentTime }, this.going);
+    if (louder || this.opening || this.curious(track)) void this.start({ ...track, startAt: this.pendingStart || (this.opening ? 0 : this.audio.currentTime) }, this.going);
     else if (this.graph) this.amplify(track.volume);
   }
 
@@ -441,6 +457,7 @@ export class WebEngine {
     this.audio.load();
     this.reading?.abort();
     this.report = undefined;
+    this.opening = false;
     this.track = null;
     this.setSleep({});
   }

@@ -34,9 +34,16 @@ async function notesOn(podcastId: string): Promise<Notes['marks']> {
 }
 
 /** Nobody waits long for this: without the note, the credits are simply heard. */
-export async function markOf(track: Pick<Track, 'id' | 'podcastId'>): Promise<Mark | undefined> {
-  const { podcastId } = track;
+async function marksOf(podcastId: string): Promise<Notes['marks']> {
   if (!asked.has(podcastId)) asked.set(podcastId, notesOn(podcastId).finally(() => asked.delete(podcastId)));
-  const marks = await Promise.race([asked.get(podcastId)!, new Promise<undefined>((ok) => setTimeout(ok, PATIENCE))]);
-  return marks?.[track.id] || undefined;
+  return Promise.race([asked.get(podcastId)!, new Promise<Notes['marks']>((ok) => setTimeout(ok, PATIENCE, {}))]);
+}
+
+export async function markOf(track: Pick<Track, 'id' | 'podcastId'>): Promise<Mark | undefined> {
+  return (await marksOf(track.podcastId))[track.id] || undefined;
+}
+
+/** Whether it is known of any chapter of this show where its story ends. */
+export async function isNoted(podcastId: string): Promise<boolean> {
+  return Object.values(await marksOf(podcastId)).some(Boolean);
 }

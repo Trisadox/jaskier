@@ -164,8 +164,87 @@ test('adverts and credits are left out, and the next chapter begins', async ({ p
   expect(Number(await position.inputValue())).toBeLessThan(9);
   await expect.poll(async () => Number(await position.inputValue()), { timeout: 20_000 }).toBeGreaterThan(10.5);
   await expect(page.getByText('The story ends at 0:23')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'The tale ends here' })).toBeHidden();
   await expect(page.getByText('The tale is told')).toBeVisible({ timeout: 30_000 });
   await expect(now).toContainText('Bell 2');
+});
+
+test('an ending by hand can be undone, at once or later', async ({ page }) => {
+  await page.route('https://cdn.test/**', async (r) => {
+    // So slow that the chapter which follows is still on its way when it is no longer wanted.
+    if (r.request().url().endsWith('/3.wav')) await new Promise((ok) => setTimeout(ok, 1500));
+    await serve(r, wav(60), 'audio/wav');
+  });
+  await page.route(FEED_URL, (r) => r.fulfill({ body: FEED.replaceAll(`<itunes:duration>${SECONDS}<`, '<itunes:duration>60<'), contentType: 'application/xml', headers: { 'access-control-allow-origin': '*' } }));
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.getByRole('button', { name: 'Accept quest' }).click();
+  await page.getByRole('button', { name: 'More for Chapter 3: Bell 3' }).click();
+  await page.getByRole('button', { name: 'Play next' }).click();
+  await page.getByRole('button', { name: 'Begin at the beginning' }).click();
+  const now = page.getByRole('region', { name: 'Now playing' });
+  await expect(now).toContainText('Bell 1');
+  await page.getByRole('button', { name: /^Open player for/ }).first().click();
+  const player = page.getByRole('dialog', { name: 'Player' });
+  const position = player.getByRole('slider', { name: 'Position' });
+  const place = async () => Number(await position.inputValue());
+  const skips = page.getByRole('dialog', { name: 'Only the story' });
+  const end = skips.getByRole('button', { name: 'The tale ends here' });
+  const undo = skips.getByRole('button', { name: 'Undo' });
+
+  await page.getByRole('button', { name: 'Skips' }).click();
+  await expect(skips.getByText('It can only be pressed in the second half of a chapter.')).toBeVisible();
+  await expect(end).toBeDisabled();
+  await page.getByText('Skip adverts', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await position.fill('39');
+  await position.press('ArrowRight');
+  await page.getByRole('button', { name: 'Skips' }).click();
+  await expect(skips.getByText(/from then on every chapter of The Lighthouse stops 0:\d\d before its end\./)).toBeVisible();
+  await end.click();
+  await expect(now).toContainText('Bell 3');
+  await page.getByRole('button', { name: /^The tale ends here From now on .* Undo$/ }).click();
+
+  // Back in the same place, with nothing heard, no rule, and the third chapter waiting as before.
+  await expect(now).toContainText('Bell 1');
+  for (let i = 0; i < 25; i++) {
+    expect(await place()).toBeGreaterThan(36);
+    await page.waitForTimeout(100);
+  }
+  expect(await place()).toBeLessThan(50);
+  await page.getByRole('button', { name: 'Skips' }).click();
+  await expect(end).toBeEnabled();
+  await expect(undo).toBeHidden();
+
+  // The message is soon gone, and it does not survive a new start, but the way back does.
+  await end.click();
+  await expect(now).toContainText('Bell 3');
+  await page.reload();
+  await expect(now).toContainText('Bell 3');
+  await page.getByRole('button', { name: /^Open player for/ }).first().click();
+  await page.getByRole('button', { name: 'Skips' }).click();
+  await expect(skips.getByText(/^You ended Chapter 1: Bell 1 at 0:\d\d\. Since then every chapter of this show stops 0:\d\d before its end\.$/)).toBeVisible();
+  await undo.click();
+  await expect(now).toContainText('Bell 1');
+  expect(await place()).toBeGreaterThan(36);
+
+  // It is not entered as heard until it has been, and then the chapter from Up Next follows, from its beginning.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.questbar')).toContainText(`0/${CHAPTERS}`);
+  await expect(now).toContainText('Bell 3', { timeout: 40_000 });
+  await expect(page.locator('.questbar')).toContainText(`1/${CHAPTERS}`);
+
+  // A stopping place from long ago can be given up as well.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Skip ending (seconds)').fill('25');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Open player for/ }).first().click();
+  await page.getByRole('button', { name: 'Skips' }).click();
+  const rule = skips.getByText('As set here or in its settings, every chapter of this show stops 0:25 before its end.');
+  await expect(rule).toBeVisible();
+  await undo.click();
+  await expect(rule).toBeHidden();
+  await expect(now).toContainText('Bell 3');
 });
 
 test('a whole show is packed for the road, and what was heard is thrown away', async ({ page }) => {
