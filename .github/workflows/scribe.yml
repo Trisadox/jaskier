@@ -10,7 +10,7 @@ on:
     inputs:
       minutes:
         description: For how many minutes to listen
-        default: '100'
+        default: '150'
 
 permissions:
   contents: write
@@ -55,7 +55,7 @@ jobs:
           for n in 1 2; do
             models/llama/llama-server -m "models/judge-$n.gguf" -c 8192 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
           done
-          node scripts/scribe/scribe.mjs --out marks/marks --minutes "${{ inputs.minutes || '100' }}" || { tail -n 30 judge-*.log; exit 1; }
+          node scripts/scribe/scribe.mjs --out marks/marks --minutes "${{ inputs.minutes || '150' }}" || { tail -n 30 judge-*.log; exit 1; }
       - name: Keep the notes
         if: always()
         working-directory: marks
