@@ -8,8 +8,8 @@
  * stitch different adverts into every download, so a time would not do. The fingerprint, which the player's scout looks
  * for, is made of three MP3 frames of the show itself and those are the same for everybody.
  *
- * It needs a Whisper model (WHISPER) and one or more llama.cpp servers with an instruction model (JUDGES). Where two
- * of them disagree the later end counts. See .github/workflows/scribe.yml for how it is run every night.
+ * It needs whisper.cpp (WHISPER_CLI) with a model (WHISPER), and one or more llama.cpp servers with an instruction
+ * model (JUDGES). Where two of them disagree the later end counts. See .github/workflows/scribe.yml for how it is run every night.
  *
  * With --drafts everything that was heard is kept, so that the notes can be written again after a change of the rules:
  * node scripts/scribe/scribe.mjs --out marks --drafts drafts --minutes 0
@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Scout } from '../../src/lib/seams.ts';
-import { decode, hear, openEar, quietest, RATE, tidy } from './ear.mjs';
+import { decode, hear, quietest, RATE, tidy } from './ear.mjs';
 import { awake, judge } from './judge.mjs';
 import { agreed, decide, habits, isMeta, isRoll } from './rules.mjs';
 
@@ -134,7 +134,7 @@ async function listen(show, episode, seconds) {
     const m = map.findLast((x) => x.at <= t) ?? map[0];
     return m.from + Math.min(m.long, t - m.at);
   };
-  const lines = tidy(await hear(own, Number(process.env.THREADS) || undefined));
+  const lines = tidy(await hear(own));
   if (lines.length < 2) return { lines: [], said: [] };
   // One after the other. Without a graphics card each of them needs the whole machine.
   const said = [];
@@ -190,7 +190,7 @@ const load = (dir, id) => (dir && existsSync(join(dir, `${id}.json`)) ? JSON.par
 
 mkdirSync(options.out, { recursive: true });
 if (options.drafts) mkdirSync(options.drafts, { recursive: true });
-if (Number(options.minutes)) await Promise.all([awake(JUDGES), openEar(process.env.WHISPER ?? 'ggml-large-v3-turbo-q5_0.bin', process.env.BACKEND ?? 'cpu')]);
+if (Number(options.minutes)) await awake(JUDGES);
 
 const json = async (path) => JSON.parse(new TextDecoder().decode((await get(CATALOG + path)).bytes));
 const catalog = (await json('index.json')).shows.filter((s) => s.id && (!options.show || options.show.includes(s.id)));

@@ -1,5 +1,9 @@
 /** Decodes MP3 and writes down what is said. */
-import { initWhisper } from '@fugood/whisper.node';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { MPEGDecoder } from 'mpg123-decoder';
 
 export const RATE = 16000;
@@ -25,19 +29,38 @@ export async function decode(mp3) {
   return out;
 }
 
-let whisper;
-export async function openEar(model, backend) {
-  whisper = await initWhisper({ filePath: model, useGpu: backend !== 'cpu', useFlashAttn: true }, backend === 'cpu' ? 'default' : backend);
+function wav(samples) {
+  const file = Buffer.alloc(44 + samples.length * 2);
+  file.write('RIFF', 0);
+  file.writeUInt32LE(file.length - 8, 4);
+  file.write('WAVEfmt ', 8);
+  file.writeUInt32LE(16, 16);
+  file.writeUInt16LE(1, 20);
+  file.writeUInt16LE(1, 22);
+  file.writeUInt32LE(RATE, 24);
+  file.writeUInt32LE(RATE * 2, 28);
+  file.writeUInt16LE(2, 32);
+  file.writeUInt16LE(16, 34);
+  file.write('data', 36);
+  file.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((s, i) => file.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(s * 32767))), 44 + i * 2));
+  return file;
 }
 
+const { WHISPER_CLI = 'whisper-cli', WHISPER = 'ggml-large-v3-turbo-q5_0.bin' } = process.env;
 let turn = Promise.resolve();
 /** What is said, as lines with their times in seconds. One recording at a time. */
-export function hear(samples, threads) {
+export function hear(samples) {
   const job = turn.then(async () => {
-    const pcm = new Int16Array(samples.length);
-    for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, samples[i] * 32767));
-    const { promise } = whisper.transcribeData(pcm.buffer, { language: 'en', temperature: 0, ...(threads ? { maxThreads: threads } : {}) });
-    return (await promise).segments.map((s) => ({ from: s.t0 / 1000, to: s.t1 / 1000, text: s.text.trim() }));
+    const dir = await mkdtemp(join(tmpdir(), 'scribe-'));
+    try {
+      await writeFile(join(dir, 'end.wav'), wav(samples));
+      await promisify(execFile)(WHISPER_CLI, ['-m', WHISPER, '-f', join(dir, 'end.wav'), '-l', 'en', '-fa', '-np', '-oj', '-of', join(dir, 'end')], { timeout: 60 * 60e3, maxBuffer: 2 ** 26 });
+      const { transcription } = JSON.parse(await readFile(join(dir, 'end.json'), 'utf8'));
+      return transcription.map(({ offsets, text }) => ({ from: offsets.from / 1000, to: offsets.to / 1000, text: text.trim() }));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
   turn = job.catch(() => undefined);
   return job;

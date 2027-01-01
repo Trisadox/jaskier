@@ -18,9 +18,6 @@ permissions:
 concurrency:
   group: scribe
 
-env:
-  LLAMA: b13837
-
 jobs:
   listen:
     runs-on: ubuntu-latest
@@ -34,30 +31,29 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/cache@v6
-        id: models
-        with:
-          path: models
-          key: scribe-models-1-b13837
-      - name: Fetch the models
-        if: steps.models.outputs.cache-hit != 'true'
+      - name: Fetch the models # takes half a minute, no longer than from a cache
         run: |
           mkdir -p models && cd models
           get() { curl -sSfL --retry 3 -o "$1" "$2" && echo "$3  $1" | sha256sum -c; }
-          get ear.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+          # Eight bits, not five: a processor is five times faster with them.
+          get ear.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin 317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1
           get judge-1.gguf https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785
           get judge-2.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
-          get llama.tar.gz "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-x64.tar.gz" 48f38fdb05d9a7e254c964e8512859e51a319608142fdfeba648a1df0e116be7
-          mkdir llama && tar -xzf llama.tar.gz -C llama --strip-components=1 && rm llama.tar.gz
+          get llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13837/llama-b13837-bin-ubuntu-x64.tar.gz 48f38fdb05d9a7e254c964e8512859e51a319608142fdfeba648a1df0e116be7
+          get whisper.tar.gz https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd
+          for program in llama whisper; do
+            mkdir $program && tar -xzf $program.tar.gz -C $program --strip-components=1 && rm $program.tar.gz
+          done
       - run: npm ci --prefix scripts/scribe
       - name: Listen
         env:
           WHISPER: models/ear.bin
+          WHISPER_CLI: models/whisper/whisper-cli
           JUDGES: http://127.0.0.1:8099,http://127.0.0.1:8098
           HANDS: 1 # two would only wait for each other on a machine this small
         run: |
           for n in 1 2; do
-            LD_LIBRARY_PATH=models/llama models/llama/llama-server -m "models/judge-$n.gguf" -c 8192 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
+            models/llama/llama-server -m "models/judge-$n.gguf" -c 8192 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
           done
           node scripts/scribe/scribe.mjs --out marks/marks --minutes "${{ inputs.minutes || '100' }}" || { tail -n 30 judge-*.log; exit 1; }
       - name: Keep the notes
