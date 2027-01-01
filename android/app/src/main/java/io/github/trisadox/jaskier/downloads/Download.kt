@@ -11,7 +11,7 @@ data class Download(
     val total: Long = 0,
     val reason: String? = null,
 ) {
-    enum class Status { QUEUED, RUNNING, PAUSED, DONE, FAILED }
+    enum class Status { QUEUED, RUNNING, PAUSED, DONE, FAILED, REMOVED }
 
     private val progress: Double
         get() = when {

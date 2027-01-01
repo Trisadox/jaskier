@@ -30,6 +30,9 @@ import org.json.JSONObject
  * moved to a folder it knows nothing about. And it gives up after four redirects, which is not enough for the tracking
  * links of many podcasts, so those downloads are started again with the address the links lead to.
  *
+ * It would also start a whole season at once, with a notification for every episode. So most of a long order waits here
+ * and is handed over a few at a time, under one notification of our own.
+ *
  * All work happens on one background thread; only [fileFor] may be called from anywhere.
  */
 class Downloads(private val context: Context, private val http: Http, private val store: AtomicText) {
@@ -45,9 +48,15 @@ class Downloads(private val context: Context, private val http: Http, private va
         val done: Boolean = false,
         val failure: String? = null,
         val restarts: Int = 0,
+        /** Its place in the queue. */
+        val number: Long = 0,
+        /** One of many that were ordered together. */
+        val batch: Boolean = false,
     ) {
         val waiting: Boolean get() = !done && failure == null
     }
+
+    class Order(val id: String, val url: String, val title: String, val subtitle: String)
 
     private class Row(
         val status: Int,
@@ -71,48 +80,59 @@ class Downloads(private val context: Context, private val http: Http, private va
         worker.execute {
             list().associateByTo(reported) { it.id }
             // Interrupted while looking up the real address of a download.
-            entries.values.filter { it.waiting && it.job == NONE }.forEach(::restart)
+            entries.values.filter { it.waiting && it.job == NONE && it.restarts > 0 }.forEach(::restart)
+            report()
         }
     }
 
     /** The finished file of an episode, if there is one. */
     fun fileFor(id: String): File? = entries[id]?.takeIf { it.done }?.let(::finished)?.takeIf(File::isFile)
 
-    /** Starts a download unless the episode is already here or on its way under the same conditions. */
-    fun enqueue(
-        id: String,
-        url: String,
-        title: String,
-        subtitle: String,
-        wifiOnly: Boolean,
-        whenDone: (error: String?) -> Unit = {},
-    ) = worker.execute {
-        val error = if (!url.startsWith("http", ignoreCase = true)) "This address cannot be downloaded" else try {
-            list()
-            val old = entries[id]
-            if (old == null || !(old.done || old.waiting && old.wifiOnly == wifiOnly)) {
-                old?.let(::discard)
-                start(Entry(id, url, title, subtitle, wifiOnly, FileNames.of(id, url)), url)
-            }
-            null
-        } catch (e: RuntimeException) {
-            // The user may have disabled the system's download manager, or the storage may be gone.
-            Log.w(TAG, "Cannot download $url", e)
-            "Downloads are not available on this device right now"
+    /** Orders episodes, except those that are already here or on their way under the same conditions. */
+    fun enqueue(orders: List<Order>, wifiOnly: Boolean, whenDone: (error: String?) -> Unit = {}) = worker.execute {
+        list()
+        var number = entries.values.maxOfOrNull { it.number } ?: 0
+        for (order in orders) {
+            val old = entries[order.id]
+            if (old != null && (old.done || old.waiting && old.wifiOnly == wifiOnly)) continue
+            old?.let(::discard)
+            entries[order.id] = Entry(
+                id = order.id,
+                url = order.url,
+                title = order.title,
+                subtitle = order.subtitle,
+                wifiOnly = wifiOnly,
+                file = FileNames.of(order.id, order.url),
+                failure = if (order.url.startsWith("http", ignoreCase = true)) null else "This address cannot be downloaded",
+                number = ++number,
+                batch = orders.size > 1,
+            )
         }
+        save()
         report()
-        whenDone(error)
+        whenDone(orders.singleOrNull()?.let { entries[it.id]?.failure })
     }
 
-    fun remove(id: String, whenDone: () -> Unit) = worker.execute {
-        entries.remove(id)?.let {
-            discard(it)
-            save()
+    fun remove(ids: Collection<String>, whenDone: () -> Unit = {}) = worker.execute {
+        for (id in ids) {
+            entries.remove(id)?.let(::discard)
+            reported.remove(id)
         }
-        reported.remove(id)
+        save()
+        report()
         whenDone()
     }
 
+    /** Gives up on what was ordered together and has not arrived yet. */
+    fun stopBatch() = worker.execute {
+        val given = entries.values.filter { it.batch && it.waiting }.map { it.id }
+        remove(given) {
+            for (id in given) Hub.tell { onDownload(Download(id, Download.Status.REMOVED)) }
+        }
+    }
+
+    /** Free space for episodes in bytes. */
+    fun space(): Long = context.getExternalFilesDir(EPISODES)?.usableSpace ?: 0
     /** The state of every download, checked against the system and the files. */
     fun list(whenDone: (List<Download>) -> Unit) = worker.execute { whenDone(list()) }
 
@@ -130,14 +150,50 @@ class Downloads(private val context: Context, private val http: Http, private va
 
     /** Announces what changed, and comes back in a second while something is moving. */
     private fun report() {
-        for (download in list()) {
+        val now = list()
+        for (download in now) {
             if (reported.put(download.id, download) != download) Hub.tell { onDownload(download) }
         }
+        proceed()
+        notify(now)
         ticking?.cancel(false)
         ticking = if (watched && entries.values.any { it.waiting }) {
             worker.schedule(::report, 1, TimeUnit.SECONDS)
         } else {
             null
+        }
+    }
+
+    /** Hands the next ones to the system. */
+    private fun proceed() {
+        val waiting = entries.values.filter { it.waiting }
+        val free = PARALLEL - waiting.count { it.job != NONE || it.restarts > 0 }
+        if (free <= 0) return
+        for (entry in waiting.filter { it.job == NONE && it.restarts == 0 }.sortedBy { it.number }.take(free)) {
+            try {
+                start(entry, entry.url)
+            } catch (e: RuntimeException) {
+                // The user may have disabled the system's download manager, or the storage may be gone.
+                Log.w(TAG, "Cannot download ${entry.url}", e)
+                fail(entry, "Downloads are not available on this device right now")
+            }
+        }
+    }
+
+    private fun notify(now: List<Download>) {
+        val batch = entries.values.filter { it.batch }
+        if (batch.isEmpty()) return PackingNotice.hide(context)
+        val done = batch.count { it.done }
+        if (batch.any { it.waiting }) {
+            val ids = batch.mapTo(HashSet()) { it.id }
+            val moving = now.filter { it.id in ids && it.status == Download.Status.RUNNING }
+            val part = moving.sumOf { if (it.total > 0) it.bytes.toDouble() / it.total else 0.0 }
+            PackingNotice.show(context, done, batch.size, (done + part) / batch.size)
+        } else {
+            // The next order starts counting from one.
+            for (entry in batch) entries[entry.id] = entry.copy(batch = false)
+            save()
+            PackingNotice.finish(context, done)
         }
     }
 
@@ -249,7 +305,7 @@ class Downloads(private val context: Context, private val http: Http, private va
             .addRequestHeader("User-Agent", USER_AGENT)
             .setAllowedOverMetered(!entry.wifiOnly)
             .setAllowedOverRoaming(!entry.wifiOnly)
-            .setNotificationVisibility(Request.VISIBILITY_VISIBLE)
+            .setNotificationVisibility(if (entry.batch) Request.VISIBILITY_HIDDEN else Request.VISIBILITY_VISIBLE)
             .setDestinationInExternalFilesDir(context, INCOMING, entry.file)
         put(entry.copy(job = manager.enqueue(request)))
     }
@@ -302,6 +358,8 @@ class Downloads(private val context: Context, private val http: Http, private va
         done = json.optBoolean("done"),
         failure = json.text("failure").ifEmpty { null },
         restarts = json.optInt("restarts"),
+        number = json.optLong("number"),
+        batch = json.optBoolean("batch"),
     )
 
     private fun json(entry: Entry) = JSONObject()
@@ -315,11 +373,14 @@ class Downloads(private val context: Context, private val http: Http, private va
         .put("done", entry.done)
         .putOpt("failure", entry.failure)
         .put("restarts", entry.restarts)
+        .put("number", entry.number)
+        .put("batch", entry.batch)
 
     private companion object {
         const val TAG = "JaskierDownloads"
         const val NONE = -1L
         const val MAX_RESTARTS = 2
+        const val PARALLEL = 3
         const val INCOMING = "incoming"
         const val EPISODES = "episodes"
     }

@@ -17,6 +17,7 @@ import { ShowCard } from '../ui/cards';
 import { Avatar, Scene } from '../ui/heraldry';
 import { useAsync, useOwns, useSubs } from '../ui/hooks';
 import { complain, say } from '../ui/store';
+import { HeroQuestlines } from './Questline';
 import { Byline, NeedsHero, PostMenu } from './Tavern';
 
 /* ------------------------------------------------------------------ pieces */
@@ -425,6 +426,7 @@ export function HeroPage() {
               </span>
             </Link>
           )}
+          <HeroQuestlines id={p.id} own={own} />
           <Wall p={p} own={own} />
         </div>
         <aside>

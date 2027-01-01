@@ -1,5 +1,6 @@
 import { db } from '../lib/db';
-import type { NativeSleep, NativeTrack } from './native';
+import { Scout, type Span } from '../lib/seams';
+import type { NativeSleep, NativeTrack, Skipped } from './native';
 
 export interface EngineState {
   playing: boolean;
@@ -7,6 +8,9 @@ export interface EngineState {
   position: number;
   duration: number;
   buffered: number;
+  adverts: [from: number, to: number][];
+  credits: number | null;
+  sealed: boolean;
   sleep: NativeSleep;
   error?: string;
 }
@@ -18,9 +22,23 @@ export interface EngineHost {
   /** Real listening: wall-clock and audio seconds since the last report. */
   onListen: (seconds: number, content: number) => void;
   onNext: () => void;
+  onSkipped: (s: Skipped) => void;
 }
 
 const FADE = 8;
+/** How long to wait at the start of a chapter, in milliseconds, for a verdict on its opening adverts. */
+const PATIENCE = 5000;
+
+/** What is known about the recording that plays. */
+interface Report {
+  adverts: Span[];
+  credits?: number;
+  /** Where only adverts follow, once the end was read. */
+  end?: number;
+  /** The second up to which all this is final. */
+  settled: number;
+  length: number;
+}
 
 /** HTML audio engine used by the website. */
 export class WebEngine {
@@ -37,8 +55,20 @@ export class WebEngine {
   private graph: { ctx: AudioContext; gain: GainNode } | null = null;
   private pendingStart = 0;
   private wantCors = false;
+  private report: Report | undefined;
+  private reading: AbortController | undefined;
+  /** Moments in adverts that the listener wants to hear after all. */
+  private spared: number[] = [];
+  /** The advert that was skipped last, and when. */
+  private skipped = { from: -1, at: 0 };
+  private whole = false;
+  /** The host was asked whether this recording may be read. */
+  private asked = false;
   private skips = { back: 15, forward: 30 };
   private ended = false;
+  /** What the listener asked for while a recording is being opened, when the audio element does not know it yet. */
+  private wanted = false;
+  private opening = false;
 
   constructor(private host: EngineHost) {
     this.attach(new Audio());
@@ -87,6 +117,10 @@ export class WebEngine {
     on('ended', () => this.finish());
     on('error', () => this.fail());
   }
+  private get going() {
+    return this.opening ? this.wanted : !this.audio.paused;
+  }
+
   private duration() {
     const d = this.audio.duration;
     return Number.isFinite(d) && d > 0 ? d : (this.track?.duration ?? 0);
@@ -103,9 +137,111 @@ export class WebEngine {
     }
     this.lastPos = pos;
     this.host.onState({ position: pos });
-    const end = this.duration();
-    const outro = this.track?.skipOutro ?? 0;
-    if (outro && end > outro * 3 && pos >= end - outro && !a.paused) this.finish();
+    if (!a.paused) this.passOver(pos);
+  }
+
+  /** Leaves out what is not wanted. */
+  private passOver(pos: number) {
+    const { track } = this;
+    if (!track) return;
+    const stop = this.stopAt();
+    if (stop !== undefined && pos >= stop) {
+      this.host.onSkipped({ trackId: track.id, credits: true, from: stop, to: this.duration() });
+      return this.finish();
+    }
+    const advert = track.skipAds && this.report?.adverts.find((s) => pos >= s.from - 0.05 && pos < s.to - 0.2 && !this.spared.some((x) => x > s.from - 1 && x < s.to));
+    if (!advert) return;
+    // Back so soon? Then this host does not let anybody jump, and the advert has to be endured.
+    if (this.skipped.from === advert.from && Date.now() - this.skipped.at < 4000) return void this.spared.push(advert.from);
+    this.skipped = { from: advert.from, at: Date.now() };
+    this.host.onSkipped({ trackId: track.id, credits: false, ...advert });
+    if (advert.to > this.duration() - 1) this.finish();
+    else this.audio.currentTime = advert.to + (advert.from < 1 && track.startAt <= 0 ? track.skipIntro : 0);
+  }
+
+  /** Where the chapter is over for this listener, if that is before its end. */
+  private stopAt(): number | undefined {
+    const { track, report } = this;
+    if (!track || this.whole) return undefined;
+    if (track.skipCredits && report?.credits) return report.credits;
+    const end = report?.end ?? this.duration();
+    return track.skipOutro && end > track.skipOutro * 2 ? end - track.skipOutro : undefined;
+  }
+
+  /**
+   * Reads along to find out what the recording is made of. Hosts stitch other adverts into every request, so what plays
+   * has to be the very file that is read here: the one the links lead to.
+   */
+  private async read(track: NativeTrack, source: Response | Blob, bytes: number) {
+    this.reading?.abort();
+    const { signal } = (this.reading = new AbortController());
+    const scout = new Scout();
+    let credits: number | undefined;
+    if (track.credits)
+      scout.each = (at, print) => {
+        const [left, wanted] = track.credits!;
+        const rest = scout.length(bytes) - at;
+        if (print === wanted && (!bytes || (rest > left - 3 && rest < left + 900)) && Math.abs(scout.drift(at)) < 0.5) credits = at;
+      };
+    let judged = 0;
+    const judge = (over: boolean) => {
+      judged = scout.seconds;
+      // Browsers jump by the place in the file. Where that is not exact, a skip would cost a piece of the story.
+      const exact = (at: number) => Math.abs(scout.drift(at)) < 0.5;
+      const adverts = scout.inserts(track.told, bytes).filter((s) => exact(s.to));
+      const last = adverts.at(-1);
+      this.report = {
+        adverts,
+        credits,
+        end: over ? (last && last.to > scout.seconds - 1.5 ? last.from : scout.seconds) : undefined,
+        settled: scout.settled(track.told, bytes),
+        length: over ? scout.seconds : scout.length(bytes),
+      };
+      this.host.onState({ adverts: adverts.map((s) => [s.from, s.to]), credits: credits ?? null });
+    };
+    const reader = (source instanceof Response ? source.body! : source.stream()).getReader();
+    signal.addEventListener('abort', () => void reader.cancel().catch(() => undefined));
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (signal.aborted) return;
+        if (done) break;
+        scout.feed(value);
+        if (scout.seconds - judged > 10) judge(false);
+      }
+      scout.end();
+      judge(true);
+    } catch {
+      /* the connection is gone; what is known so far still holds */
+    }
+  }
+
+  /** Reading along costs a second download, so it is only done for those who want something to be skipped. */
+  private curious(track: NativeTrack) {
+    return !this.asked && !this.objectUrl && (track.skipAds || (track.skipCredits && !!track.credits));
+  }
+
+  /** Opens the recording for reading along. The address of what was opened, or nothing when the host does not allow it. */
+  private async open(track: NativeTrack, url: string): Promise<string | undefined> {
+    try {
+      const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+      if (!r.ok || !r.body) return undefined;
+      void this.read(track, r, Number(r.headers.get('content-length')) || 0);
+      return r.url || url;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Waits a moment at the start of a chapter until it is clear whether it opens with adverts. */
+  private async patience(track: NativeTrack) {
+    if (!track.skipAds || !this.reading || this.reading.signal.aborted || this.pendingStart > track.skipIntro + 1) return;
+    const until = Date.now() + PATIENCE;
+    while (Date.now() < until && this.track === track && !((this.report?.settled ?? 0) > this.pendingStart)) await new Promise((ok) => setTimeout(ok, 60));
+    const opening = this.report?.adverts.find((s) => this.pendingStart >= s.from && this.pendingStart < s.to);
+    if (!opening || this.track !== track) return;
+    this.pendingStart = this.lastPos = opening.to + (opening.from < 1 ? track.skipIntro : 0);
+    this.host.onSkipped({ trackId: track.id, credits: false, ...opening });
   }
 
   flush() {
@@ -115,7 +251,8 @@ export class WebEngine {
     if (heard > 0.5) this.host.onListen(heard, content);
   }
 
-  private finish() {
+  /** The chapter counts as heard. */
+  finish() {
     if (this.ended) return;
     this.ended = true;
     this.flush();
@@ -144,9 +281,10 @@ export class WebEngine {
       // This host refuses cross-origin processing. Play it plainly, without the boost.
       this.wantCors = false;
       const at = a.currentTime || this.pendingStart;
-      const wasPlaying = !a.paused;
+      const { going } = this;
       this.replaceAudio();
-      void this.start({ ...track, boost: false, startAt: at }, wasPlaying);
+      this.host.onState({ sealed: true });
+      void this.start({ ...track, volume: 1, startAt: at }, going);
       return;
     }
     const code = a.error?.code;
@@ -172,28 +310,48 @@ export class WebEngine {
     this.flush();
     const a = this.audio;
     this.ended = false;
+    this.wanted = autoplay;
+    this.opening = true;
     this.track = track;
+    this.reading?.abort();
+    this.report = undefined;
+    this.spared = [];
+    this.whole = false;
+    this.asked = false;
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = null;
     const saved = await db.downloads.get(track.id);
     if (this.track !== track) return;
     if (saved?.blob) this.objectUrl = URL.createObjectURL(saved.blob);
-    this.wantCors = track.boost && !this.objectUrl;
-    if (this.wantCors) a.crossOrigin = 'anonymous';
-    else a.removeAttribute('crossorigin');
     this.pendingStart = track.startAt > 0 ? track.startAt : track.skipIntro;
     this.lastPos = this.pendingStart;
-    a.src = this.objectUrl ?? track.url.replace(/^http:\/\//i, location.protocol === 'https:' ? 'https://' : 'http://');
+    this.host.onState({ position: this.pendingStart, duration: track.duration, buffering: autoplay, buffered: 0, error: undefined });
+    let url = this.objectUrl ?? track.url.replace(/^http:\/\//i, location.protocol === 'https:' ? 'https://' : 'http://');
+    if (saved?.blob) void this.read(track, saved.blob, saved.blob.size);
+    else if (autoplay && this.curious(track)) {
+      this.asked = true;
+      const opened = await this.open(track, url);
+      if (this.track !== track) return;
+      this.host.onState({ sealed: !opened });
+      url = opened ?? url;
+    }
+    if (autoplay) await this.patience(track);
+    if (this.track !== track) return;
+    this.wantCors = track.volume > 1 && !this.objectUrl;
+    if (this.wantCors) a.crossOrigin = 'anonymous';
+    else a.removeAttribute('crossorigin');
+    a.src = url;
     a.playbackRate = track.speed;
     a.defaultPlaybackRate = track.speed;
-    if (track.boost) this.applyBoost(true);
-    this.host.onState({ position: this.pendingStart, duration: track.duration, buffering: autoplay, buffered: 0, error: undefined });
+    if (track.volume > 1) this.amplify(track.volume);
     this.updateSession();
-    if (autoplay) await this.play();
+    this.opening = false;
+    if (this.wanted) await this.play();
   }
-
   async play() {
     this.ended = false;
+    this.wanted = true;
+    if (this.track && this.curious(this.track)) return this.start({ ...this.track, startAt: this.lastPos }, true);
     void this.graph?.ctx.resume();
     if (this.audio.error && this.track) {
       await this.start({ ...this.track, startAt: this.lastPos }, false);
@@ -206,12 +364,18 @@ export class WebEngine {
   }
 
   pause() {
+    this.wanted = false;
     this.audio.pause();
   }
 
-  seek(to: number) {
+  /** With `listen` the advert or the credits at that position are played this time, whatever the settings say. */
+  seek(to: number, listen = false) {
     const end = this.duration();
     this.ended = false;
+    if (listen) {
+      if (this.report?.adverts.some((s) => to >= s.from - 0.1 && to < s.to)) this.spared.push(to);
+      else this.whole = true;
+    }
     if (this.audio.readyState === 0) {
       this.pendingStart = to;
       this.lastPos = to;
@@ -219,39 +383,35 @@ export class WebEngine {
     } else this.audio.currentTime = Math.max(0, end ? Math.min(to, end - 0.5) : to);
   }
 
-  playback({ speed, boost }: { speed?: number; boost?: boolean; trimSilence?: boolean }) {
-    if (!this.track) return;
-    if (speed !== undefined) {
-      this.track = { ...this.track, speed };
-      this.audio.playbackRate = speed;
-      this.audio.defaultPlaybackRate = speed;
+  playback(patch: Partial<Pick<NativeTrack, 'speed' | 'trimSilence' | 'volume' | 'skipAds' | 'skipCredits'>>) {
+    const before = this.track;
+    if (!before) return;
+    const track = (this.track = { ...before, ...patch });
+    if (track.speed !== before.speed) {
+      this.audio.playbackRate = track.speed;
+      this.audio.defaultPlaybackRate = track.speed;
       this.updateSession();
     }
-    if (boost !== undefined && boost !== this.track.boost) {
-      this.track = { ...this.track, boost };
-      if (this.graph) this.graph.gain.gain.value = boost ? 1.9 : 1;
-      else if (boost) {
-        const playing = !this.audio.paused;
-        void this.start({ ...this.track, startAt: this.audio.currentTime }, playing);
-      }
-    }
+    // Both need the recording to be opened in another way than it was.
+    const louder = track.volume > 1 && !this.graph;
+    if (louder || this.curious(track)) void this.start({ ...track, startAt: this.pendingStart || this.audio.currentTime }, this.going);
+    else if (this.graph) this.amplify(track.volume);
   }
 
-  private applyBoost(on: boolean) {
+  private amplify(volume: number) {
     try {
       if (!this.graph) {
         const ctx = new AudioContext();
         const gain = ctx.createGain();
-        const limiter = ctx.createDynamicsCompressor();
+        const limiter = new DynamicsCompressorNode(ctx, { threshold: -2, knee: 0, ratio: 20, attack: 0.002, release: 0.2 });
         ctx.createMediaElementSource(this.audio).connect(gain).connect(limiter).connect(ctx.destination);
         this.graph = { ctx, gain };
       }
-      this.graph.gain.gain.value = on ? 1.9 : 1;
+      this.graph.gain.gain.value = volume;
     } catch {
       /* Web Audio is unavailable; plain playback carries on */
     }
   }
-
   setSleep(o: { minutes?: number; episodes?: number }) {
     clearInterval(this.sleepTick);
     this.audio.volume = 1;
@@ -279,6 +439,8 @@ export class WebEngine {
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
+    this.reading?.abort();
+    this.report = undefined;
     this.track = null;
     this.setSleep({});
   }

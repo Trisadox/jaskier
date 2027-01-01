@@ -1,5 +1,5 @@
 import { deed } from '../game/engine';
-import { briefNative, packAhead } from '../player/store';
+import { briefNative, careChanged, packAhead } from '../player/store';
 import { complain, say } from '../ui/store';
 import { alive, db, erase, save } from './db';
 import { type Listing, listingToPodcast, refreshShow, resolveShow, slim } from './directory';
@@ -17,7 +17,6 @@ export async function accept(podcast: Podcast, opts: { quiet?: boolean } = {}): 
     podcast: slim(podcast),
     acceptedAt: Date.now(),
     settings: old?.settings ?? {},
-    folder: old?.folder,
     seenAt: Date.now(),
     deleted: false,
   });
@@ -45,6 +44,7 @@ export async function tuneShow(id: string, patch: Partial<Subscription> & { sett
   if (!sub) return;
   await save('subs', { ...sub, ...patch, settings: { ...sub.settings, ...patch.settings } });
   briefSoon();
+  void careChanged();
   if (patch.settings?.autoDownload) void packAhead(id);
 }
 

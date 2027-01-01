@@ -10,6 +10,7 @@ import { Empty, Icon, Section, Ui } from '../ui/bits';
 import { errand, Notice, Shelf, ShowCard } from '../ui/cards';
 import { useAccepted, useAsync, useCatalog } from '../ui/hooks';
 import { useNames } from '../ui/names';
+import { QuestlineWall } from './Questline';
 
 const MOODS: { name: string; icon: string; line: string; tags: string[]; test?: (s: Listing) => boolean }[] = [
   { name: 'Finished stories', icon: 'laurels', line: 'The ending exists. You can have it.', tags: ['complete'] },
@@ -96,6 +97,7 @@ export function Explore() {
 
       {browsing ? (
         <>
+          <QuestlineWall />
           <Section icon="castle" title="The guild halls">
             <div className="halls">
               {GUILDS.map((g) => (

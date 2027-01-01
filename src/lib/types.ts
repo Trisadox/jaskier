@@ -112,9 +112,17 @@ export interface EpisodeState extends Synced {
 export interface ShowSettings {
   speed?: number;
   trimSilence?: boolean;
+  /** How much louder than it was recorded; 1 is unchanged. */
+  volume?: number;
+  /** Before version 0.4 the volume could only be doubled. */
   boost?: boolean;
+  skipAds?: boolean;
+  skipCredits?: boolean;
   skipIntro?: number;
+  /** Seconds at the end of the show's own recording that this listener does without. */
   skipOutro?: number;
+  /** Delete downloads once they were heard. */
+  removeWhenDone?: boolean;
   notify?: boolean;
   /** Keep this many of the next unheard episodes downloaded (0 = off). */
   autoDownload?: number;
@@ -124,7 +132,6 @@ export interface ShowSettings {
 export interface Subscription extends Synced {
   podcast: Podcast;
   acceptedAt: number;
-  folder?: string;
   settings: ShowSettings;
   /** Episodes published after this moment show a "new" ribbon. */
   seenAt: number;
@@ -135,6 +142,23 @@ export interface Playlist extends Synced {
   icon: string;
   tracks: Track[];
   createdAt: number;
+}
+
+/** Shows gathered under one heading: a folder for oneself, and a curated list for whoever may see it. */
+export interface Questline extends Synced {
+  name: string;
+  /** What holds it together, in the words of whoever made it. */
+  about: string;
+  icon: string;
+  shows: QuestlineShow[];
+  visibility: 'public' | 'companions' | 'private';
+  createdAt: number;
+}
+
+export interface QuestlineShow {
+  podcast: PodcastRef;
+  /** Why it is in here. */
+  note?: string;
 }
 
 export interface Bookmark extends Synced {
@@ -296,7 +320,11 @@ export interface Profile {
 export interface Settings {
   speed: number;
   trimSilence: boolean;
-  boost: boolean;
+  volume: number;
+  /** Leave out adverts that a host stitched into an episode. */
+  skipAds: boolean;
+  /** Stop where the story ends and the makers begin to speak about it. */
+  skipCredits: boolean;
   skipBack: number;
   skipForward: number;
   autoAdvance: boolean;

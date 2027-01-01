@@ -18,6 +18,7 @@ export const NAMES = {
   moments: ['Pressed flowers', 'Bookmarks'],
   history: ['Footprints', 'History'],
   lists: ['Songbooks', 'Playlists'],
+  questlines: ['Questlines', 'Collections'],
   chapters: ['Chapters', 'Episodes'],
   chapter: ['chapter', 'episode'],
   ravens: ['Ravens', 'Messages'],

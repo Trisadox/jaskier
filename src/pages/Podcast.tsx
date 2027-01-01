@@ -10,9 +10,9 @@ import { recommend } from '../lib/recs';
 import { useSettings } from '../lib/settings';
 import { episodePath, podcastPath, sharePodcast, shareTrack } from '../lib/share';
 import { abandon, accept, tuneShow } from '../lib/subs';
-import type { Podcast } from '../lib/types';
-import { fmtClock, fmtDate, fmtNum, fmtSpan, plural } from '../lib/util';
-import { enqueueMany, playTrack, seek, usePlayer } from '../player/store';
+import type { EpisodeState, Podcast } from '../lib/types';
+import { fmtBytes, fmtClock, fmtDate, fmtNum, fmtSpan, plural } from '../lib/util';
+import { downloadMany, enqueueMany, freeSpace, playTrack, removeDownloads, seek, usePlayer } from '../player/store';
 import { announce, useRealm } from '../realm';
 import { Art, Danger, Empty, Icon, Notes, Prose, Seal, Section, Sheet, Stars, Switch, Ui } from '../ui/bits';
 import { errand, PlayDisc, rewardFor, Shelf, ShowCard, Tags, TrackMenu, TrackRow } from '../ui/cards';
@@ -20,6 +20,7 @@ import { useAccepted, useAsync, useCatalog, useShowStates, useSubs } from '../ui
 import { useNames } from '../ui/names';
 import { sfx } from '../ui/sfx';
 import { complain, say } from '../ui/store';
+import { FoundIn, GatherSheet } from './Questline';
 import { Byline, Cheer, NeedsHero, PostMenu, ThreadList, ThreadComposer } from './Tavern';
 
 /** Someone arrived from a shared link: say hello, offer the app, get out of the way. */
@@ -175,17 +176,29 @@ function Reviews({ podcast }: { podcast: Podcast }) {
 
 /* --------------------------------------------------------- show settings */
 
-function TuneSheet({ podcast, close }: { podcast: Podcast; close: () => void }) {
+const LOUDNESS = [1, 1.5, 2, 2.5, 3, 4];
+
+function TuneSheet({ podcast, close, gather }: { podcast: Podcast; close: () => void; gather: () => void }) {
   const sub = useSubs()?.find((s) => s.id === podcast.id);
   const base = useSettings();
   if (!sub) return null;
   const s = sub.settings;
   const set = (settings: typeof s) => void tuneShow(podcast.id, { settings });
+  /** Follow the usual setting, or have a rule of its own. */
+  const rule = (label: string, key: 'skipAds' | 'skipCredits' | 'removeWhenDone', usual: boolean) => (
+    <label className="field">
+      <span>{label}</span>
+      <select className="select" value={s[key] === undefined ? '' : String(s[key])} onChange={(e) => set({ [key]: e.target.value ? e.target.value === 'true' : undefined })}>
+        <option value="">Usual ({usual ? 'yes' : 'no'})</option>
+        <option value="true">Always</option>
+        <option value="false">Never</option>
+      </select>
+    </label>
+  );
   return (
     <Sheet title={`Settings for ${podcast.title}`} close={close}>
       <div>
         <Switch title="Tell me about new chapters" on={s.notify !== false} set={(v) => set({ notify: v })} />
-        <Switch title="Boost voices" on={s.boost ?? base.boost} set={(v) => set({ boost: v })} />
         <Switch title="Trim silence" disabled={!isNative} hint={isNative ? undefined : 'Available in the Android app.'} on={isNative && (s.trimSilence ?? base.trimSilence)} set={(v) => set({ trimSilence: v })} />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
@@ -201,12 +214,18 @@ function TuneSheet({ podcast, close }: { podcast: Podcast; close: () => void }) 
           </select>
         </label>
         <label className="field">
-          <span>Order</span>
-          <select className="select" value={s.order ?? 'story'} onChange={(e) => set({ order: e.target.value as 'story' | 'newest' })}>
-            <option value="story">Story order</option>
-            <option value="newest">Newest first</option>
+          <span>Loudness</span>
+          <select className="select" value={s.volume ?? (s.boost ? 2 : '')} onChange={(e) => set({ volume: e.target.value ? Number(e.target.value) : undefined, boost: undefined })}>
+            <option value="">Usual ({Math.round(base.volume * 100)}%)</option>
+            {[...new Set([...LOUDNESS, ...(s.volume ? [s.volume] : [])])].sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {Math.round(n * 100)}%
+              </option>
+            ))}
           </select>
         </label>
+        {rule('Skip adverts', 'skipAds', base.skipAds)}
+        {rule('Skip the credits', 'skipCredits', base.skipCredits)}
         <label className="field">
           <span>Skip intro (seconds)</span>
           <input className="input" type="number" min={0} max={600} value={s.skipIntro ?? 0} onChange={(e) => set({ skipIntro: Math.max(0, Number(e.target.value)) })} />
@@ -214,6 +233,13 @@ function TuneSheet({ podcast, close }: { podcast: Podcast; close: () => void }) 
         <label className="field">
           <span>Skip ending (seconds)</span>
           <input className="input" type="number" min={0} max={600} value={s.skipOutro ?? 0} onChange={(e) => set({ skipOutro: Math.max(0, Number(e.target.value)) })} />
+        </label>
+        <label className="field">
+          <span>Order</span>
+          <select className="select" value={s.order ?? 'story'} onChange={(e) => set({ order: e.target.value as 'story' | 'newest' })}>
+            <option value="story">Story order</option>
+            <option value="newest">Newest first</option>
+          </select>
         </label>
         <label className="field">
           <span>Keep downloaded</span>
@@ -225,11 +251,12 @@ function TuneSheet({ podcast, close }: { podcast: Podcast; close: () => void }) 
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>Folder</span>
-          <input className="input" maxLength={40} placeholder="None" defaultValue={sub.folder ?? ''} onBlur={(e) => void tuneShow(podcast.id, { folder: e.target.value.trim() || undefined })} />
-        </label>
+        {rule('Delete downloads once heard', 'removeWhenDone', base.removeWhenDone)}
       </div>
+      <button className="btn" onClick={gather}>
+        <Icon name="treasure-map" />
+        Put it in a questline
+      </button>
       <Danger
         className="btn ghost"
         ask="Yes, abandon it"
@@ -244,6 +271,110 @@ function TuneSheet({ podcast, close }: { podcast: Podcast; close: () => void }) 
     </Sheet>
   );
 }
+
+/* --------------------------------------------------------------- downloads */
+
+/** Speech at the usual 128 kbit/s, for feeds that do not say how large their files are. */
+const sizeOf = (e: StoredEpisode) => (e.bytes && e.bytes > 100_000 ? e.bytes : e.duration * 16_000);
+
+/** Pack a whole show for the road, or what is still unheard of it. */
+function PackSheet({ podcast, story, states, close }: { podcast: Podcast; story: StoredEpisode[]; states: Map<string, EpisodeState>; close: () => void }) {
+  const names = useNames();
+  const base = useSettings();
+  const sub = useSubs()?.find((s) => s.id === podcast.id);
+  const packed = useLiveQuery(() => db.downloads.where('podcastId').equals(podcast.id).toArray(), [podcast.id]);
+  const space = useAsync(freeSpace, []);
+  const [which, setWhich] = useState<'unheard' | 'next' | 'all'>('unheard');
+  const newestFirst = sub?.settings.order === 'newest';
+  const have = new Map((packed ?? []).filter((d) => d.status !== 'failed').map((d) => [d.id, d]));
+  const missing = story.filter((e) => !have.has(e.id));
+  const unheard = missing.filter((e) => !states.get(e.id)?.completed);
+  const choices = { unheard, next: newestFirst ? unheard.slice(-10) : unheard.slice(0, 10), all: missing };
+  const picked = choices[which];
+  const size = picked.reduce((t, e) => t + sizeOf(e), 0);
+  const free = space.data;
+  const tight = free !== undefined && size > free - 200e6;
+  const done = [...have.values()].filter((d) => d.status === 'done');
+  const moving = [...have.values()].filter((d) => d.status !== 'done');
+  const waiting = moving.find((d) => d.reason)?.reason;
+  const remove = sub?.settings.removeWhenDone ?? base.removeWhenDone;
+  const setRemove = (v: boolean) => (sub ? void tuneShow(podcast.id, { settings: { removeWhenDone: v } }) : base.set({ removeWhenDone: v }));
+  return (
+    <Sheet title={`Download ${podcast.title}`} close={close}>
+      {moving.length > 0 && (
+        <div className="callout">
+          <Icon name="knapsack" />
+          <div className="grow stack" style={{ gap: 6 }}>
+            <span>
+              {done.length} of {plural(have.size, 'chapter')} packed. {waiting ?? 'You can leave this page, the packing goes on.'}
+            </span>
+            <div className="bar">
+              <i style={{ width: `${((done.length + moving.reduce((t, d) => t + d.progress, 0)) / have.size) * 100}%` }} />
+            </div>
+          </div>
+          <button className="btn small" onClick={() => void removeDownloads(moving.map((d) => d.id))}>
+            Stop
+          </button>
+        </div>
+      )}
+      {missing.length ? (
+        <>
+          <div className="stack" role="radiogroup" aria-label="Which chapters" style={{ gap: 6 }}>
+            {(
+              [
+                ['unheard', 'Everything I have not heard'],
+                ['next', 'The next ten'],
+                ['all', 'Every chapter, heard or not'],
+              ] as const
+            )
+              .filter(([id]) => choices[id].length && (id !== 'next' || unheard.length > 10) && (id !== 'all' || missing.length > unheard.length))
+              .map(([id, label]) => (
+                <button key={id} role="radio" aria-checked={which === id} className={`chip${which === id ? ' on' : ''}`} style={{ justifyContent: 'space-between' }} onClick={() => setWhich(id)}>
+                  <span>{label}</span>
+                  <span>{fmtNum(choices[id].length)}</span>
+                </button>
+              ))}
+          </div>
+          <div>
+            <Switch title="Delete each one once I have heard it" hint={sub ? 'Only for this show.' : undefined} on={remove} set={setRemove} />
+            {isNative && <Switch title="Only on Wi-Fi" on={base.wifiOnly} set={(wifiOnly) => base.set({ wifiOnly })} />}
+          </div>
+          <p className="small dim">
+            {picked.length ? `${plural(picked.length, names('chapter'))}, about ${fmtBytes(size)}.` : 'Nothing left to pack.'}
+            {free !== undefined && ` ${fmtBytes(Math.max(0, free))} free on this device.`}
+            {!isNative && ' Not every host lets a browser download, the Android app always can.'}
+          </p>
+          {tight && picked.length > 0 && (
+            <div className="callout">
+              <Icon name="cracked-shield" />
+              <span>That is more than fits. Pack the next ten, or make room first.</span>
+            </div>
+          )}
+          <button
+            className="btn primary"
+            disabled={!picked.length || tight}
+            onClick={() => {
+              const tracks = picked.map((e) => toTrack(e, podcast));
+              void downloadMany(newestFirst ? tracks.reverse() : tracks).catch((e) => complain('The satchel would not open', e));
+              say('Packing your satchel', plural(picked.length, 'chapter'), 'knapsack');
+            }}
+          >
+            <Ui name="download" />
+            Download {fmtNum(picked.length)}
+          </button>
+        </>
+      ) : (
+        <p className="dim">Every chapter is in your satchel.</p>
+      )}
+      {done.length > 0 && (
+        <Danger className="btn ghost" ask={`Delete ${plural(done.length, 'download')}?`} onYes={() => void removeDownloads(done.map((d) => d.id))}>
+          Delete the {fmtNum(done.length)} on this device ({fmtBytes(done.reduce((t, d) => t + (d.total || d.bytes), 0))})
+        </Danger>
+      )}
+    </Sheet>
+  );
+}
+
 
 /* ------------------------------------------------------------------- show */
 
@@ -271,7 +402,7 @@ export function PodcastPage() {
   const [extras, setExtras] = useState(false);
   const [unheard, setUnheard] = useState(false);
   const [find, setFind] = useState('');
-  const [tune, setTune] = useState(false);
+  const [sheet, setSheet] = useState<'tune' | 'pack' | 'gather'>();
   const [more, setMore] = useState(60);
   const [wide, setWide] = useState(false);
 
@@ -357,7 +488,7 @@ export function PodcastPage() {
               </button>
             )}
             {sub ? (
-              <button className="btn" onClick={() => setTune(true)}>
+              <button className="btn" onClick={() => setSheet('tune')}>
                 <Ui name="gear" />
                 Settings
               </button>
@@ -376,6 +507,14 @@ export function PodcastPage() {
             <button className="btn" onClick={() => void sharePodcast(podcast)}>
               <Ui name="share" />
               Share
+            </button>
+            <button className="btn" disabled={!story.length} onClick={() => setSheet('pack')}>
+              <Ui name="download" />
+              Download
+            </button>
+            <button className="btn" onClick={() => setSheet('gather')}>
+              <Icon name="treasure-map" />
+              {names('questlines')}
             </button>
             {podcast.funding?.[0] && (
               <a className="btn" href={podcast.funding[0].url} target="_blank" rel="noopener noreferrer" title={podcast.funding[0].text}>
@@ -512,6 +651,7 @@ export function PodcastPage() {
               <p>Nothing close enough yet.</p>
             </Empty>
           )}
+          <FoundIn podcastId={podcast.id} />
           <Podroll podcast={podcast} />
         </div>
       )}
@@ -524,7 +664,9 @@ export function PodcastPage() {
           </Shelf>
         </Section>
       )}
-      {tune && <TuneSheet podcast={podcast} close={() => setTune(false)} />}
+      {sheet === 'tune' && <TuneSheet podcast={podcast} close={() => setSheet(undefined)} gather={() => setSheet('gather')} />}
+      {sheet === 'pack' && <PackSheet podcast={podcast} story={story} states={states} close={() => setSheet(undefined)} />}
+      {sheet === 'gather' && <GatherSheet podcast={toRef(podcast)} close={() => setSheet(undefined)} />}
     </>
   );
 }

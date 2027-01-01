@@ -9,12 +9,13 @@ import type {
   OwnedItem,
   Playlist,
   Podcast,
+  Questline,
   QueueRecord,
   Subscription,
   Synced,
 } from './types';
 import type { Chapter } from './feedParser';
-import { uid } from './util';
+import { uid, uuid5 } from './util';
 
 export interface KV {
   key: string;
@@ -62,6 +63,7 @@ export const COLLECTIONS = [
   'ledger',
   'badges',
   'items',
+  'questlines',
 ] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
@@ -75,6 +77,7 @@ interface CollectionMap {
   ledger: LedgerEntry;
   badges: EarnedBadge;
   items: OwnedItem;
+  questlines: Questline;
 }
 
 class JaskierDB extends Dexie {
@@ -89,6 +92,7 @@ class JaskierDB extends Dexie {
   ledger!: EntityTable<LedgerEntry, 'id'>;
   badges!: EntityTable<EarnedBadge, 'id'>;
   items!: EntityTable<OwnedItem, 'id'>;
+  questlines!: EntityTable<Questline, 'id'>;
   kv!: EntityTable<KV, 'key'>;
   outbox!: EntityTable<OutboxRow, 'key'>;
   downloads!: EntityTable<DownloadRow, 'id'>;
@@ -115,8 +119,30 @@ class JaskierDB extends Dexie {
       slices: 'id, at',
       realm: 'id, kind, [kind+parent], at',
     });
+    this.version(2)
+      .stores({ questlines: 'id, updatedAt' })
+      .upgrade(async (tx) => {
+        // Folders used to be a word in the settings of a show. Every device of a hero arrives at the same ids.
+        const kv = tx.table<KV, string>('kv');
+        const owner = String((await kv.get('sync:user'))?.value || (await kv.get('device'))?.value || uid());
+        const now = Date.now();
+        const folders = new Map<string, Questline>();
+        for (const { deleted, folder: name, podcast: p } of (await tx.table<Subscription & { folder?: string }>('subs').toArray())) {
+          if (deleted || !name) continue;
+          const id = uuid5(`${owner}/${name}`, FOLDERS);
+          const q = folders.get(id) ?? { id, name, about: '', icon: 'treasure-map', shows: [], visibility: 'private', createdAt: now, updatedAt: now };
+          q.shows.push({ podcast: { id: p.id, title: p.title, author: p.author, artwork: p.artwork, feedUrl: p.feedUrl, appleId: p.appleId } });
+          folders.set(id, q);
+        }
+        await tx.table('questlines').bulkPut([...folders.values()]);
+        await tx.table('outbox').bulkPut([...folders.keys()].map((id) => ({ key: `questlines|${id}`, collection: 'questlines', id, at: now })));
+        // Another device may have sent questlines already, which this one did not know what to do with.
+        await kv.put({ key: 'sync:cursor', value: 0, updatedAt: now });
+      });
   }
 }
+
+const FOLDERS = '6f1c2f0e-0c5b-4a43-9d0b-6b1f6a4b7a10';
 
 export const db = new JaskierDB();
 
@@ -132,6 +158,14 @@ export async function save<C extends Collection>(collection: C, ...records: Draf
   await db.transaction('rw', db[collection], db.outbox, async () => {
     await table(collection).bulkPut(rows);
     await db.outbox.bulkPut(rows.map((r) => ({ key: `${collection}|${(r as Synced).id}`, collection, id: (r as Synced).id, at: now })));
+  });
+}
+
+/** Change a record as it is by now, which may not be what the page was drawn with. */
+export async function alter<C extends Collection>(collection: C, id: string, how: (row: CollectionMap[C]) => Partial<CollectionMap[C]>): Promise<void> {
+  await db.transaction('rw', db[collection], db.outbox, async () => {
+    const row = await (db[collection] as unknown as EntityTable<Synced, 'id'>).get(id);
+    if (row && !row.deleted) await save(collection, { ...(row as CollectionMap[C]), ...how(row as CollectionMap[C]) });
   });
 }
 

@@ -7,11 +7,12 @@ import { db, save } from '../lib/db';
 import type { Cue } from '../lib/formats';
 import { loadTranscript, pickTranscript } from '../lib/formats';
 import { isNative } from '../lib/http';
+import { markOf } from '../lib/marks';
 import { useSettings } from '../lib/settings';
 import { episodePath, podcastPath, shareTrack } from '../lib/share';
 import type { Track } from '../lib/types';
-import { fmtClock, fmtNum, fmtSpan } from '../lib/util';
-import { clearQueue, dequeue, newId, playNext, playTrack, reorderQueue, seek, seekBy, setPlayback, setSleep, stop, toggle, usePlayer } from '../player/store';
+import { fmtClock, fmtNum, fmtSpan, plural } from '../lib/util';
+import { careChanged, clearQueue, dequeue, endHere, newId, playNext, playTrack, reorderQueue, restOfShow, seek, seekBy, setPlayback, setSkips, setSleep, stop, toggle, usePlayer } from '../player/store';
 import { Art, Empty, Icon, Notes, Sheet, Slider, Switch, Ui } from './bits';
 import { finishNow } from './cards';
 import { useNames } from './names';
@@ -30,7 +31,7 @@ function Skip({ dir }: { dir: -1 | 1 }) {
 }
 
 function Scrubber() {
-  const { position, duration, chapters } = usePlayer();
+  const { position, duration, chapters, adverts, credits } = usePlayer();
   const [drag, setDrag] = useState<number | null>(null);
   const at = drag ?? position;
   return (
@@ -55,8 +56,17 @@ function Scrubber() {
             setDrag(null);
           }}
         />
-        {duration > 0 &&
-          chapters.slice(1).map((c) => <i key={c.start} style={{ position: 'absolute', pointerEvents: 'none', top: 9, left: `${(c.start / duration) * 100}%`, width: 2, height: 8, background: 'var(--gold-2)', opacity: 0.8 }} />)}
+        {duration > 0 && (
+          <>
+            {adverts.map(([from, to]) => (
+              <i key={from} className="span advert" title="Adverts" style={{ left: `${(from / duration) * 100}%`, width: `${((to - from) / duration) * 100}%` }} />
+            ))}
+            {credits !== null && <i className="span credits" title="Credits" style={{ left: `${(credits / duration) * 100}%`, right: 0 }} />}
+            {chapters.slice(1).map((c) => (
+              <i key={c.start} className="span" style={{ left: `${(c.start / duration) * 100}%` }} />
+            ))}
+          </>
+        )}
       </div>
       <div className="row tiny dim" style={{ justifyContent: 'space-between', fontVariantNumeric: 'tabular-nums' }}>
         <span>{fmtClock(at)}</span>
@@ -128,7 +138,7 @@ function SessionXp() {
 /* ------------------------------------------------------------ player sheets */
 
 function SpeedSheet({ close }: { close: () => void }) {
-  const { speed, trimSilence, boost, track } = usePlayer();
+  const { speed, trimSilence, volume, sealed, track } = usePlayer();
   const sub = useLiveQuery(() => (track ? db.subs.get(track.podcastId) : undefined), [track?.podcastId]);
   return (
     <Sheet title="Pace and voice" close={close}>
@@ -146,8 +156,19 @@ function SpeedSheet({ close }: { close: () => void }) {
           </button>
         ))}
       </div>
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
+        <span className="dim">Loudness</span>
+        <b className="gold" style={{ fontSize: '1.5rem' }}>
+          {Math.round(volume * 100)}%
+        </b>
+      </div>
+      <Slider label="Loudness" value={volume} min={1} max={4} step={0.1} set={(n) => void setPlayback({ volume: n })} />
+      <p className="small dim">
+        {sealed && volume > 1
+          ? 'This host does not let a browser touch its recordings, so they cannot be made louder here. The Android app can.'
+          : 'For recordings that stay quiet at full volume. Whispers are lifted, shouts are held back so that nothing crackles.'}
+      </p>
       <div>
-        <Switch title="Boost voices" hint="Lifts quiet recordings above the noise of the road." on={boost} set={(v) => void setPlayback({ boost: v })} />
         <Switch
           title="Trim silence"
           hint={isNative ? 'Shortens gaps. Leave it off for drama, where the pause is part of the performance.' : 'Available in the Android app.'}
@@ -161,6 +182,71 @@ function SpeedSheet({ close }: { close: () => void }) {
   );
 }
 
+/** What to leave out, and what is known about this chapter. */
+function SkipSheet({ close }: { close: () => void }) {
+  const { track, skipAds, skipCredits, adverts, credits, sealed, duration } = usePlayer();
+  const sub = useLiveQuery(() => (track ? db.subs.get(track.podcastId) : undefined), [track?.podcastId]);
+  const [noted, setNoted] = useState(false);
+  useEffect(() => {
+    setNoted(false);
+    if (track) void markOf(track).then((mark) => setNoted(Boolean(mark)));
+  }, [track?.id]);
+  if (!track) return null;
+  const mine = sub && !sub.deleted ? sub : undefined;
+  const own = mine?.settings.skipOutro;
+  const found = adverts.reduce((t, [from, to]) => t + to - from, 0);
+  return (
+    <Sheet title="Only the story" close={close}>
+      <div>
+        <Switch
+          title="Skip adverts"
+          hint="Leaves out whatever a host put into the recording. A sponsor message that the makers read out themselves cannot be told from the story, so it stays."
+          on={skipAds}
+          set={(v) => void setSkips({ skipAds: v })}
+        />
+        <Switch title="Skip the credits" hint="Goes on to the next chapter where the story ends, before the cast list, the thanks and the plugs." on={skipCredits} set={(v) => void setSkips({ skipCredits: v })} />
+      </div>
+      {sealed ? (
+        <div className="callout">
+          <Icon name="padlock" />
+          <span>This host does not let a browser look into its recordings, so nothing can be skipped here. The Android app can.</span>
+        </div>
+      ) : (
+        <ul className="stack small" style={{ gap: 6 }}>
+          {found > 0 && <li>{`${plural(adverts.length, 'advert break')} found in this chapter, ${fmtSpan(found)} in all.`}</li>}
+          {credits !== null ? (
+            <li>
+              The story ends at {fmtClock(credits)}, {fmtClock(duration - credits)} before the recording does.
+            </li>
+          ) : noted ? (
+            <li>It is known where this story ends. The exact moment shows up here once that part of the recording has been loaded.</li>
+          ) : own ? (
+            <li className="row">
+              <span className="grow">This show stops {fmtClock(own)} before its end, as you told it to.</span>
+              <button className="link" onClick={() => void save('subs', { ...mine, settings: { ...mine.settings, skipOutro: undefined } }).then(() => careChanged())}>
+                Forget that
+              </button>
+            </li>
+          ) : (
+            skipCredits && <li>Nobody has noted yet where this story ends. When the credits begin, press the button below, and every chapter of this show will stop at the same distance from its end.</li>
+          )}
+        </ul>
+      )}
+      <button
+        className="btn"
+        disabled={restOfShow() < 2 || restOfShow() > duration / 2}
+        onClick={() => {
+          close();
+          void endHere();
+        }}
+      >
+        <Icon name="theater-curtains" />
+        The tale ends here
+      </button>
+      <p className="small dim">{mine?.settings.skipAds !== undefined || mine?.settings.skipCredits !== undefined ? `${track.podcastTitle} has rules of its own. Change them in its settings.` : 'The switches count for every show. In the settings of a show you can make an exception.'}</p>
+    </Sheet>
+  );
+}
 function SleepSheet({ close }: { close: () => void }) {
   const sleep = usePlayer((s) => s.sleep);
   const pick = (o: { minutes?: number; episodes?: number }, text: string) => {
@@ -240,16 +326,50 @@ function QueueRow({ t }: { t: Track }) {
   );
 }
 
+/** What happens when Up Next is empty. */
+function ByItself() {
+  const { track, queue, upcoming } = usePlayer();
+  const { autoAdvance, autoContinue, set } = useSettings();
+  const on = autoAdvance && autoContinue;
+  return (
+    <div style={{ marginTop: 14 }}>
+      <Switch
+        title="Carry on with the story"
+        hint={on ? `${queue.length ? 'After that' : 'When this chapter ends'}, the next one from the same show begins by itself.` : autoAdvance ? 'Playback stops when nothing is left in Up Next.' : 'Playback stops after every chapter.'}
+        on={on}
+        set={(v) => set(v ? { autoAdvance: true, autoContinue: true } : { autoContinue: false })}
+      />
+      {on && upcoming.length > 0 && (
+        <div className="eplist">
+          {upcoming.slice(0, 3).map((t) => (
+            <button key={t.id} className="cue row" onClick={() => void playTrack(t)}>
+              <Ui name="play" />
+              <span className="grow">
+                {t.title} <small>{t.duration > 0 && fmtSpan(t.duration)}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {on && track && !upcoming.length && !queue.length && <p className="small dim">This is the last chapter so far. A new one will follow it as soon as it is out.</p>}
+    </div>
+  );
+}
+
 export function QueueList() {
   const queue = usePlayer((s) => s.queue);
+  const playing = usePlayer((s) => !!s.track);
   const [local, setLocal] = useState(queue);
   useEffect(() => setLocal(queue), [queue]);
   const total = queue.reduce((t, x) => t + x.duration, 0);
   if (!queue.length)
     return (
-      <Empty icon="path-distance" title="The road ahead is clear">
-        <p>Add chapters to Up Next, or simply keep walking: when this one ends the story carries on with the next.</p>
-      </Empty>
+      <>
+        <Empty icon="path-distance" title="The road ahead is clear">
+          <p>Add chapters here to choose what comes next yourself.</p>
+        </Empty>
+        {playing && <ByItself />}
+      </>
     );
   return (
     <>
@@ -266,10 +386,31 @@ export function QueueList() {
           <QueueRow key={t.id} t={t} />
         ))}
       </Reorder.Group>
+      {playing && <ByItself />}
     </>
   );
 }
 
+/** One line under the buttons, so that nobody has to wonder. */
+function NextLine({ open }: { open: () => void }) {
+  const next = usePlayer((s) => s.queue[0] ?? (s.upcoming[0] as Track | undefined));
+  const last = usePlayer((s) => s.sleep.mode === 'episode' && s.sleep.episodesLeft <= 1);
+  const { autoAdvance, autoContinue } = useSettings();
+  const queued = usePlayer((s) => s.queue.length > 0);
+  const goes = autoAdvance && !last && (queued || autoContinue);
+  return (
+    <button className="nextline small dim" onClick={open}>
+      {goes && next ? (
+        <>
+          <Ui name="next" />
+          <span className="ell">Next: {next.title}</span>
+        </>
+      ) : (
+        <span>{goes ? 'The last chapter so far' : 'Stops after this chapter'}</span>
+      )}
+    </button>
+  );
+}
 function TranscriptPane({ track }: { track: Track }) {
   const [data, setData] = useState<{ cues: Cue[]; plain?: string } | null>(null);
   const [failed, setFailed] = useState('');
@@ -334,8 +475,8 @@ function ChaptersPane() {
 
 export function FullPlayer() {
   const open = useUi((s) => s.playerOpen);
-  const { track, playing, buffering, chapters, sleep, speed, boost, position, duration, error } = usePlayer();
-  const [sheet, setSheet] = useState<'speed' | 'sleep' | 'mark' | null>(null);
+  const { track, playing, buffering, chapters, sleep, speed, volume, skipAds, skipCredits, position, duration, error } = usePlayer();
+  const [sheet, setSheet] = useState<'speed' | 'sleep' | 'mark' | 'skip' | null>(null);
   const [pane, setPane] = useState('queue');
   const names = useNames();
   const here = useLocation();
@@ -415,10 +556,15 @@ export function FullPlayer() {
               <Ui name="next" />
             </button>
           </div>
+          <NextLine open={() => setPane('queue')} />
           <div className="tools">
-            <button className={`tool${speed !== 1 || boost ? ' on' : ''}`} onClick={() => setSheet('speed')}>
+            <button className={`tool${speed !== 1 || volume > 1 ? ' on' : ''}`} onClick={() => setSheet('speed')}>
               <Ui name="gauge" />
-              {speed}x
+              {speed}x{volume > 1 ? `, ${Math.round(volume * 100)}%` : ''}
+            </button>
+            <button className={`tool${skipAds || skipCredits ? ' on' : ''}`} onClick={() => setSheet('skip')}>
+              <Ui name="cut" />
+              Skips
             </button>
             <button className={`tool${sleep.mode !== 'off' ? ' on' : ''}`} onClick={() => setSheet('sleep')}>
               <Ui name="moon" />
@@ -454,6 +600,7 @@ export function FullPlayer() {
         </div>
       </div>
       {sheet === 'speed' && <SpeedSheet close={() => setSheet(null)} />}
+      {sheet === 'skip' && <SkipSheet close={() => setSheet(null)} />}
       {sheet === 'sleep' && <SleepSheet close={() => setSheet(null)} />}
       {sheet === 'mark' && <BookmarkSheet close={() => setSheet(null)} />}
     </div>

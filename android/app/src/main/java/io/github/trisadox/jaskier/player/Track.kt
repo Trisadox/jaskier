@@ -19,7 +19,16 @@ data class Track(
     val skipOutro: Double = 0.0,
     val speed: Float = 1f,
     val trimSilence: Boolean = false,
-    val boost: Boolean = false,
+    /** How much louder than it was recorded; 1 is unchanged. */
+    val volume: Float = 1f,
+    val skipAds: Boolean = false,
+    val skipCredits: Boolean = false,
+    /** Length according to the feed, or 0 where that cannot be relied upon. */
+    val told: Double = 0.0,
+    /** What the scribe noted: a fingerprint of the moment where the credits begin, or -1 ... */
+    val creditsPrint: Long = -1,
+    /** ... and how many seconds of the show follow it. */
+    val creditsLength: Double = 0.0,
     val genres: List<String> = emptyList(),
 ) {
     /** Where to begin: the resume point, or past the intro on a fresh listen. */
@@ -52,11 +61,16 @@ data class Track(
         .put("skipOutro", skipOutro)
         .put("speed", speed.toDouble())
         .put("trimSilence", trimSilence)
-        .put("boost", boost)
+        .put("volume", volume.toDouble())
+        .put("skipAds", skipAds)
+        .put("skipCredits", skipCredits)
+        .put("told", told)
+        .putOpt("credits", if (creditsPrint < 0) null else JSONArray(listOf(creditsLength, creditsPrint)))
         .put("genres", JSONArray(genres))
 
     companion object {
         val SPEEDS = 0.25f..5f
+        val VOLUMES = 1f..4f
 
         /** Null when the track cannot be played or identified. */
         fun from(json: JSONObject): Track? {
@@ -64,6 +78,9 @@ data class Track(
             val url = json.text("url").trim()
             if (id.isEmpty() || url.isEmpty()) return null
             val genres = json.optJSONArray("genres")
+            val credits = json.optJSONArray("credits")
+            // Queues that were saved before version 0.4 only knew a boost that was on or off.
+            val usual = if (json.optBoolean("boost")) 2.0 else 1.0
             return Track(
                 id = id,
                 podcastId = json.text("podcastId"),
@@ -77,7 +94,12 @@ data class Track(
                 skipOutro = json.number("skipOutro").coerceAtLeast(0.0),
                 speed = json.number("speed", 1.0).toFloat().coerceIn(SPEEDS),
                 trimSilence = json.optBoolean("trimSilence"),
-                boost = json.optBoolean("boost"),
+                volume = json.number("volume", usual).toFloat().coerceIn(VOLUMES),
+                skipAds = json.optBoolean("skipAds"),
+                skipCredits = json.optBoolean("skipCredits"),
+                told = json.number("told").coerceAtLeast(0.0),
+                creditsPrint = credits?.optLong(1, -1) ?: -1,
+                creditsLength = credits?.optDouble(0, 0.0) ?: 0.0,
                 genres = genres?.let { list -> List(list.length()) { list.optString(it) } }.orEmpty(),
             )
         }

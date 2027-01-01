@@ -183,13 +183,47 @@ test('one hero on two devices, then two heroes talking and listening together', 
   await laptop.goto('./#/hero');
   await expect(laptop.getByText('I carry the lantern.')).toBeVisible();
 
+  // A questline made on one device is on the other as well.
+  await laptop.goto(`./#/podcast/${LINK}`);
+  await laptop.getByRole('button', { name: 'Questlines' }).click();
+  await laptop.getByLabel('Questline name').fill('By lantern light');
+  await laptop.getByRole('button', { name: 'Create' }).click();
+  await sync(laptop);
+  await sync(phone);
+  await phone.goto('./#/journal?tab=questlines');
+  await phone.getByRole('link', { name: /By lantern light/ }).click();
+  await phone.getByLabel('Note on The Lantern').fill('Bring oil.');
+  await sync(phone);
+
   // A second person finds the first, reads their public page and writes to them.
   const friend = await device(await browser.newContext({ viewport: { width: 1280, height: 860 } }));
   await register(friend, 'ben');
   await friend.goto(`./#/hero/ada_${run}`);
   await expect(friend.getByText('I carry the lantern.')).toBeVisible();
-  await friend.getByRole('button', { name: 'Send a raven' }).click();
+
+  // What they gathered can be followed, until they keep it to themselves.
+  await friend.getByRole('link', { name: /By lantern light/ }).click();
+  await expect(friend.getByText('Bring oil.')).toBeVisible();
+  const address = friend.url();
+  await friend.getByRole('button', { name: 'Accept all' }).click();
+  await expect(friend.getByText('1 quest accepted')).toBeVisible();
+  await friend.getByRole('button', { name: /^Cheer/ }).click();
   await friend.getByRole('button', { name: 'I will keep them' }).click();
+  const raised = friend.waitForResponse((r) => r.url().includes('/cheers') && r.request().method() === 'POST');
+  await friend.getByRole('button', { name: /^Cheer/ }).click();
+  await raised;
+  await friend.reload();
+  await expect(friend.getByRole('button', { name: /^Cheer/ })).toHaveText('1');
+  await sync(laptop);
+  await laptop.goto('./#/journal?tab=questlines');
+  await laptop.getByRole('link', { name: /By lantern light/ }).click();
+  await laptop.getByRole('radio', { name: 'Only me' }).click();
+  await sync(laptop);
+  await friend.goto(address);
+  await friend.reload();
+  await expect(friend.getByText('This questline leads nowhere')).toBeVisible();
+
+  await friend.goto(`./#/hero/ada_${run}`);
   await friend.getByRole('button', { name: 'Send a raven' }).click();
   await friend.getByLabel('Message').fill('Shall we listen together?');
   await friend.getByRole('button', { name: 'Send' }).click();

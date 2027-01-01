@@ -1,6 +1,7 @@
 package io.github.trisadox.jaskier.player
 
 import io.github.trisadox.jaskier.util.rounded
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** `NativeState` in src/player/native.ts. Times are seconds. */
@@ -15,7 +16,10 @@ data class PlayerState(
     val buffered: Double = 0.0,
     val speed: Float = 1f,
     val trimSilence: Boolean = false,
-    val boost: Boolean = false,
+    val volume: Float = 1f,
+    val adverts: List<Scout.Span> = emptyList(),
+    /** Where the story ends and the makers begin to speak, if that is known. */
+    val credits: Double? = null,
     val sleep: SleepTimer.Mode = SleepTimer.Off,
     val error: String? = null,
 ) {
@@ -35,7 +39,9 @@ data class PlayerState(
         .put("buffered", buffered.rounded())
         .put("speed", speed.toDouble().rounded())
         .put("trimSilence", trimSilence)
-        .put("boost", boost)
+        .put("volume", volume.toDouble().rounded())
+        .put("adverts", JSONArray(adverts.map { JSONArray(listOf(it.from.rounded(), it.to.rounded())) }))
+        .put("credits", credits?.rounded() ?: JSONObject.NULL)
         .put("sleep", when (sleep) {
             SleepTimer.Off -> JSONObject().put("mode", "off")
             is SleepTimer.Time -> JSONObject().put("mode", "time").put("endsAt", sleep.endsAt)

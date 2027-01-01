@@ -10,7 +10,7 @@ import { useSettings } from '../lib/settings';
 import type { PodcastRef } from '../lib/types';
 import { fmtAgo, fmtNum, plural } from '../lib/util';
 import { useRealm } from '../realm';
-import { BOARDS, type Person, type PostKind, RULES, type Thread } from '../realm/types';
+import { BOARDS, type CheerKind, type Person, type PostKind, RULES, type Thread } from '../realm/types';
 import { Danger, Empty, Icon, Prose, RankTag, Section, Sheet, Ui } from '../ui/bits';
 import { Embed } from '../ui/cards';
 import { Avatar } from '../ui/heraldry';
@@ -177,7 +177,7 @@ export function PostMenu({ kind, id, mine, author, done }: { kind: PostKind; id:
   );
 }
 
-export function Cheer({ kind, id, count, on }: { kind: 'thread' | 'reply' | 'review'; id: string; count: number; on: boolean }) {
+export function Cheer({ kind, id, count, on }: { kind: CheerKind; id: string; count: number; on: boolean }) {
   const realm = useRealm((s) => s.realm);
   const [state, setState] = useState({ count, on });
   useEffect(() => setState({ count, on }), [count, on]);
@@ -187,6 +187,7 @@ export function Cheer({ kind, id, count, on }: { kind: 'thread' | 'reply' | 'rev
         className={`chip${state.on ? ' on' : ''}`}
         style={{ justifySelf: 'start' }}
         aria-pressed={state.on}
+        aria-label={state.count ? `Cheers, ${fmtNum(state.count)}` : 'Cheers'}
         onClick={() => {
           const next = { on: !state.on, count: state.count + (state.on ? -1 : 1) };
           setState(next);

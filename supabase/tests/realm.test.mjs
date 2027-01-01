@@ -3,6 +3,7 @@
 // Uses REALM_URL, REALM_KEY and REALM_SECRET when all are set, otherwise asks the local CLI.
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { letterTo } from './mailbox.ts';
 
@@ -177,6 +178,46 @@ await test('companions need both sides to agree, and rumours reach only companio
   assert.equal(ok(await cy.from('rumours').select('*').eq('author', ana.id)).length, 0);
 });
 
+const list = randomUUID();
+const questline = (over = {}) => row('questlines', list, { name: 'For foggy nights', about: 'Mind the stairs.', icon: 'campfire', visibility: 'public', shows: [{ podcast: ref, note: 'Start here' }], ...over });
+const seenBy = async (c) => ok(await c.from('questlines').select('name, show_ids, cheer_count').eq('id', list))[0];
+
+await test('a questline is shown to whom its owner says, and to nobody else', async () => {
+  ok(await ana.rpc('push_rows', { rows: [questline()] }));
+  assert.deepEqual(await seenBy(anon), { name: 'For foggy nights', show_ids: ['show-1'], cheer_count: 0 });
+  ok(await ana.rpc('push_rows', { rows: [questline({ visibility: 'companions', name: 'For friends' })] }));
+  assert.deepEqual([await seenBy(anon), await seenBy(cy)], [undefined, undefined]);
+  assert.equal((await seenBy(bo)).name, 'For friends');
+  for (const hidden of [{ visibility: 'private' }, { deleted: true }, { visibility: 'nonsense' }]) {
+    ok(await ana.rpc('push_rows', { rows: [questline()] }));
+    assert.ok(await seenBy(anon));
+    ok(await ana.rpc('push_rows', { rows: [questline(hidden)] }));
+    assert.deepEqual([await seenBy(anon), await seenBy(bo), await seenBy(ana)], [undefined, undefined, undefined]);
+  }
+  ok(await ana.rpc('push_rows', { rows: [questline()] }));
+});
+
+await test('a questline can only be changed by its owner, and only by syncing', async () => {
+  ok(await cy.rpc('push_rows', { rows: [questline({ name: 'Mine now' })] }));
+  ok(await cy.rpc('push_rows', { rows: [questline({ deleted: true })] }));
+  assert.equal((await seenBy(anon)).name, 'For foggy nights');
+  refused(await ana.from('questlines').insert({ id: randomUUID(), author: ana.id, name: 'x', visibility: 'public', cheer_count: 99 }).select());
+  refused(await ana.from('questlines').update({ cheer_count: 99 }).eq('id', list).select());
+  refused(await ana.from('questlines').delete().eq('id', list).select());
+  ok(await cy.from('cheers').insert({ kind: 'questline', target: list }));
+  assert.equal((await seenBy(anon)).cheer_count, 1);
+  for (const visibility of ['private', 'public']) ok(await ana.rpc('push_rows', { rows: [questline({ visibility })] }));
+  assert.equal((await seenBy(anon)).cheer_count, 1);
+});
+
+await test('a questline that makes no sense keeps nothing else from syncing', async () => {
+  const odd = [{ id: 'no-uuid' }, { shows: 'none' }, { shows: [null, 7, {}, { podcast: 3 }] }, { name: 5, about: {} }, { name: ' ' }, { shows: Array.from({ length: 900 }, (_, i) => ({ podcast: { ...ref, id: `s${i}` } })) }];
+  const rows = odd.map((o) => ({ ...questline({ ...o, id: o.id ?? randomUUID() }) })).map((r) => ({ ...r, id: r.data.id }));
+  assert.equal(ok(await cy.rpc('push_rows', { rows: [...rows, row('states', 'after', { position: 1 })] })), rows.length + 1);
+  const shown = ok(await anon.from('questlines').select('name, show_count').eq('author', cy.id));
+  assert.ok(shown.every((q) => q.name.trim() && q.show_count <= 200), JSON.stringify(shown));
+});
+
 let talk;
 await test('ravens are private to the conversation and arrive in real time', async () => {
   talk = ok(await ana.rpc('start_conversation', { people: [bo.id] }));
@@ -230,6 +271,8 @@ await test('blocking cuts both ways', async () => {
   refused(await ana.from('companions').select('*'));
   refused(await ana.from('wall_notes').insert({ profile_id: bo.id, body: 'psst' }).select());
   refused(await ana.from('blocks').select('*'));
+  assert.equal(await seenBy(bo), undefined);
+  assert.ok(await seenBy(anon));
 });
 
 await test('reports go in but only moderators can read them or take posts down', async () => {
@@ -239,6 +282,12 @@ await test('reports go in but only moderators can read them or take posts down',
   assert.ok(ok(await cy.from('reports').select('*')).length >= 1);
   ok(await cy.from('threads').update({ removed: true }).eq('id', thread.id));
   refused(await anon.from('threads').select('*').eq('id', thread.id));
+  ok(await cy.from('reports').insert({ kind: 'questline', target: list, reason: 'Rude' }));
+  refused(await ana.from('questlines').update({ removed: true }).eq('id', list).select());
+  ok(await cy.from('questlines').update({ removed: true }).eq('id', list));
+  // Hiding it for a moment, or giving it another name, must not bring it back.
+  for (const change of [{ visibility: 'private' }, {}, { name: 'Another name' }]) ok(await ana.rpc('push_rows', { rows: [questline(change)] }));
+  assert.equal(await seenBy(anon), undefined);
 });
 
 await test('pictures can only be hung in your own frame', async () => {
@@ -257,7 +306,11 @@ await test('posting too fast is slowed down', async () => {
 });
 
 await test('deleting an account removes everything it owned', async () => {
+  const id = randomUUID();
+  ok(await bo.rpc('push_rows', { rows: [{ ...questline(), id, data: { ...questline().data, id } }] }));
+  assert.equal(ok(await anon.from('questlines').select('id').eq('author', bo.id)).length, 1);
   ok(await bo.rpc('delete_account'));
+  assert.equal(ok(await anon.from('questlines').select('id').eq('author', bo.id)).length, 0);
   assert.equal(ok(await anon.from('threads').select('id').eq('author', bo.id)).length, 0);
   assert.equal(ok(await anon.from('reviews').select('id').eq('author', bo.id)).length, 0);
   assert.ok((await client().auth.signInWithPassword({ email: `bo.${run}@example.com`, password: 'correct horse battery' })).error);

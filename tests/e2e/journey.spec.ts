@@ -1,5 +1,8 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, type Route, test } from '@playwright/test';
 import sharp from 'sharp';
+import { Scout } from '../../src/lib/seams';
+import { episodeId } from '../../src/lib/util';
+import { stitch } from '../forge';
 
 /** Everything external is faked, so these runs are repeatable and bother nobody's servers. */
 
@@ -26,6 +29,15 @@ function wav(seconds: number): Buffer {
   return Buffer.concat([head, data]);
 }
 
+/** Hands out a recording like a real host, which lets a player jump to any place in it. */
+function serve(r: Route, body: Buffer, contentType: string) {
+  const range = r.request().headers().range?.match(/bytes=(\d+)-(\d*)/);
+  const from = Number(range?.[1] ?? 0);
+  const to = Number(range?.[2] || body.length - 1);
+  const headers = { 'access-control-allow-origin': '*', 'accept-ranges': 'bytes', ...(range ? { 'content-range': `bytes ${from}-${to}/${body.length}` } : {}) };
+  return r.fulfill({ status: range ? 206 : 200, body: body.subarray(from, to + 1), contentType, headers });
+}
+
 const item = (n: number) => `<item><title>Chapter ${n}: Bell ${n}</title><guid>bell-${n}</guid>
   <pubDate>${new Date(Date.UTC(2024, 0, n * 7)).toUTCString()}</pubDate>
   <enclosure url="https://cdn.test/${n}.wav" type="audio/wav" length="1"/><itunes:duration>${SECONDS}</itunes:duration>
@@ -46,7 +58,7 @@ test.beforeEach(async ({ page }) => {
   await page.route(/^https?:\/\/(?!localhost)/, (r) => r.abort());
   await page.route('**/catalog/index.json', (r) => r.fulfill({ json: CATALOG }));
   await page.route(FEED_URL, (r) => r.fulfill({ body: FEED, contentType: 'application/xml', headers: { 'access-control-allow-origin': '*' } }));
-  await page.route('https://cdn.test/**', (r) => r.fulfill({ body: wav(SECONDS), contentType: 'audio/wav', headers: { 'access-control-allow-origin': '*' } }));
+  await page.route('https://cdn.test/**', (r) => serve(r, wav(SECONDS), 'audio/wav'));
   await page.route('https://itunes.apple.com/**', (r) => r.fulfill({ json: { results: [], feed: {} }, headers: { 'access-control-allow-origin': '*' } }));
 });
 
@@ -119,6 +131,81 @@ test('hearing a whole show earns XP, moves on by itself and ends with a medallio
   await expect(page.getByText('1 completionist medallion')).toBeVisible();
   await page.goto('./#/chronicle');
   await expect(page.getByText('chapters finished')).toBeVisible();
+});
+
+test('adverts and credits are left out, and the next chapter begins', async ({ page }) => {
+  const second = 1152 / 44100;
+  const recording = Buffer.from(stitch({ advert: { frames: 383 }, story: { frames: 900 } }, [['advert', 0, 383], ['story', 0, 900]]));
+  let print = 0;
+  const scout = new Scout();
+  scout.each = (at, value) => at < (383 + 500) * second && (print = value);
+  scout.feed(recording);
+  scout.end();
+  await page.route('https://cdn.test/**', (r) => serve(r, recording, 'audio/mpeg'));
+  await page.route(FEED_URL, (r) => r.fulfill({ body: FEED.replaceAll(`<itunes:duration>${SECONDS}<`, '<itunes:duration>24<'), contentType: 'application/xml', headers: { 'access-control-allow-origin': '*' } }));
+  await page.route('**/catalog/marks/*', (r) => {
+    const show = r.request().url().match(/marks\/(.*)\.json/)![1];
+    return r.fulfill({ json: { marks: { [episodeId(show, 'bell-1')]: [400 * second, print] } } });
+  });
+
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.getByRole('button', { name: 'Begin at the beginning' }).click();
+  const now = page.getByRole('region', { name: 'Now playing' });
+  await expect(now).toContainText('Bell 1');
+  await page.getByRole('button', { name: /^Open player for/ }).first().click();
+  await page.getByRole('button', { name: 'Skips' }).click();
+  await page.getByText('Skip adverts', { exact: true }).click();
+  await page.getByText('Skip the credits', { exact: true }).click();
+  // Changed my mind: this one I would like to hear. Then it has to play to its end.
+  await page.getByRole('button', { name: 'Adverts skipped 0:10 that did not belong to it. Hear it' }).click();
+  const position = page.getByRole('dialog', { name: 'Player' }).getByRole('slider', { name: 'Position' });
+  await page.waitForTimeout(3000);
+  expect(Number(await position.inputValue())).toBeLessThan(9);
+  await expect.poll(async () => Number(await position.inputValue()), { timeout: 20_000 }).toBeGreaterThan(10.5);
+  await expect(page.getByText('The story ends at 0:23')).toBeVisible();
+  await expect(page.getByText('The tale is told')).toBeVisible({ timeout: 30_000 });
+  await expect(now).toContainText('Bell 2');
+});
+
+test('a whole show is packed for the road, and what was heard is thrown away', async ({ page }) => {
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Download The Lighthouse' });
+  await expect(sheet.getByRole('radio', { name: `Everything I have not heard ${CHAPTERS}` })).toBeChecked();
+  await sheet.getByRole('button', { name: `Download ${CHAPTERS}` }).click();
+  await expect(sheet.getByText('Every chapter is in your satchel.')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Begin at the beginning' }).click();
+  await expect(page.getByRole('region', { name: 'Now playing' })).toContainText('Bell 2', { timeout: 30_000 });
+  // The first one was heard and is gone. It can be had again, but not under what was never heard.
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await expect(sheet.getByRole('button', { name: `Delete the ${CHAPTERS - 1} on this device` })).toBeVisible();
+  await expect(sheet.getByRole('radio', { name: 'Every chapter, heard or not 1' })).toBeVisible();
+  await expect(sheet.getByRole('radio', { name: /^Everything I have not heard/ })).toBeHidden();
+});
+
+test('shows are gathered into a questline', async ({ page }) => {
+  await arrive(page);
+  await page.goto(`./#/podcast/${LINK}`);
+  await page.getByRole('button', { name: 'Questlines' }).click();
+  await page.getByLabel('Questline name').fill('For foggy nights');
+  await page.getByRole('radio', { name: 'Only me' }).click();
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page.goto('./#/journal?tab=questlines');
+  await page.getByRole('link', { name: /For foggy nights 1 show, only for you/ }).click();
+  await page.getByLabel('Note on The Lighthouse').fill('Mind the third stair.');
+  await page.getByRole('button', { name: 'Add shows' }).click();
+  await page.getByLabel('Search podcasts').fill('salt');
+  await page.getByRole('checkbox', { name: /Salt and Static/ }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Move Salt and Static up' }).click();
+  const shows = page.locator('.qrow h4');
+  await expect(shows).toHaveText(['Salt and Static', 'The Lighthouse']);
+  await page.reload();
+  await expect(shows).toHaveText(['Salt and Static', 'The Lighthouse']);
+  await expect(page.getByLabel('Note on The Lighthouse')).toHaveValue('Mind the third stair.');
 });
 
 test('show notes cannot run scripts, and their timestamps seek', async ({ page }) => {

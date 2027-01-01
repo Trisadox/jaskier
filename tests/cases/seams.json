@@ -1,0 +1,104 @@
+{
+  "about": "Recordings, cut and stitched together, for the two versions of the scout: src/lib/seams.ts and Scout.kt. Every number counts frames. A part is [recording, from, to]; told is what the feed says, bitRates makes a file of changing bit rate, start is where a scout begins that comes in later, until is where it has come to before the end.",
+  "cases": [
+    {
+      "name": "finds two adverts in the middle of an episode that goes on afterwards",
+      "recordings": { "show": { "frames": 30000 }, "ad": { "frames": 1150 }, "jingle": { "frames": 86 } },
+      "parts": [["show", 0, 12345], ["jingle", 0, 86], ["ad", 0, 1150], ["show", 12345, 30000]],
+      "expect": [[12345, 13581]]
+    },
+    {
+      "name": "finds adverts around an episode",
+      "recordings": { "show": { "frames": 20000 }, "one": { "frames": 1150 }, "two": { "frames": 770 } },
+      "parts": [["one", 0, 1150], ["two", 0, 770], ["show", 0, 20000], ["two", 0, 770]],
+      "expect": [[0, 1920], [21920, 22690]]
+    },
+    {
+      "name": "keeps a teaser that the episode goes on from, however short it is",
+      "recordings": { "show": { "frames": 20600 }, "one": { "frames": 2025 }, "two": { "frames": 1450 }, "three": { "frames": 3272 } },
+      "parts": [["one", 0, 2025], ["show", 0, 608], ["two", 0, 1450], ["three", 0, 3272], ["show", 608, 20600]],
+      "expect": [[0, 2025], [2633, 7355]]
+    },
+    {
+      "name": "takes out an interruption that is much longer than an advert",
+      "recordings": { "show": { "frames": 30000 }, "trailer": { "frames": 9200 } },
+      "parts": [["show", 0, 15005], ["trailer", 0, 9200], ["show", 15005, 30000]],
+      "expect": [[15005, 24205]]
+    },
+    {
+      "name": "goes by the reservoir where nothing is ever padded",
+      "rate": 48000,
+      "recordings": { "show": { "frames": 30000 }, "ad": { "frames": 1250 } },
+      "parts": [["ad", 0, 1250], ["show", 0, 30000]],
+      "expect": [[0, 1250]]
+    },
+    {
+      "name": "tells an encoder that never pads from the adverts",
+      "recordings": { "show": { "frames": 30000, "encoder": "never" }, "ad": { "frames": 1150 } },
+      "parts": [["ad", 0, 1150], ["show", 0, 14000], ["ad", 0, 1150], ["show", 14000, 30000]],
+      "expect": [[0, 1150], [15150, 16300]]
+    },
+    {
+      "name": "does not take an encoder that miscounts for many recordings",
+      "recordings": { "show": { "frames": 30000, "encoder": "slips" }, "ad": { "frames": 1150 } },
+      "parts": [["show", 0, 30000], ["ad", 0, 1150]],
+      "expect": [[30000, 31150]]
+    },
+    {
+      "name": "leaves an episode alone that is as long as its feed says",
+      "recordings": { "intro": { "frames": 900 }, "show": { "frames": 20000 } },
+      "parts": [["intro", 0, 900], ["show", 0, 20000]],
+      "told": 20900,
+      "expect": []
+    },
+    {
+      "name": "lets the feed decide between an advert and a part of the episode that was recorded separately",
+      "recordings": { "ident": { "frames": 210 }, "show": { "frames": 20000 }, "ad": { "frames": 1150 } },
+      "parts": [["ident", 0, 210], ["show", 0, 20000], ["ad", 0, 1150]],
+      "told": 20210,
+      "expect": [[20210, 21360]]
+    },
+    {
+      "name": "lets the feed point out a trailer that is longer than usual",
+      "recordings": { "show": { "frames": 20000 }, "trailer": { "frames": 5520 }, "ad": { "frames": 1150 } },
+      "parts": [["show", 0, 20000], ["trailer", 0, 5520], ["ad", 0, 1150]],
+      "told": 20000,
+      "expect": [[20000, 26670]]
+    },
+    {
+      "name": "leaves files of changing bit rate alone",
+      "recordings": { "show": { "frames": 9000 }, "ad": { "frames": 1150 } },
+      "parts": [["ad", 0, 1150], ["show", 0, 9000]],
+      "bitRates": true,
+      "expect": []
+    },
+    {
+      "name": "can come in later",
+      "recordings": { "show": { "frames": 30000 }, "ad": { "frames": 1150 } },
+      "parts": [["show", 0, 15000], ["ad", 0, 1150], ["show", 15000, 30000]],
+      "start": 9000,
+      "expect": [[15000, 16150]]
+    },
+    {
+      "name": "comes in when less is left of the episode than of the adverts",
+      "recordings": { "show": { "frames": 20000 }, "one": { "frames": 2700 }, "two": { "frames": 770 } },
+      "parts": [["show", 0, 20000], ["one", 0, 2700], ["two", 0, 770]],
+      "start": 19700,
+      "expect": [[20000, 23470]]
+    },
+    {
+      "name": "does not think that the episode goes on from an advert whose beat happens to fit",
+      "recordings": { "show": { "frames": 30000 }, "one": { "frames": 1173 }, "two": { "frames": 770 } },
+      "parts": [["show", 0, 12345], ["one", 0, 1173], ["two", 0, 770], ["show", 12345, 30000]],
+      "start": 12000,
+      "expect": [[12345, 14288]]
+    },
+    {
+      "name": "does not wait for the end when the second half was recorded separately",
+      "recordings": { "first": { "frames": 20000 }, "ad": { "frames": 1150 }, "second": { "frames": 20000 } },
+      "parts": [["first", 0, 20000], ["ad", 0, 1150], ["second", 0, 20000]],
+      "until": 26300,
+      "expect": [[20000, 21150]]
+    }
+  ]
+}

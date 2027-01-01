@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.trisadox.jaskier.Hub
+import io.github.trisadox.jaskier.downloads.Downloads
 import io.github.trisadox.jaskier.jaskier
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -104,7 +105,7 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             save()
             for (episode in fresh.take(feed.autoDownload)) {
                 val id = EpisodeId.of(feed.podcastId, episode.guid)
-                app.downloads.enqueue(id, episode.url, episode.title, feed.title, app.watch.wifiOnly)
+                app.downloads.enqueue(listOf(Downloads.Order(id, episode.url, episode.title, feed.title)), app.watch.wifiOnly)
             }
             return News(feed, fresh)
         }

@@ -3,11 +3,12 @@ import { standing } from '../game/ranks';
 import { computeStats } from '../game/stats';
 import { db, getKV, type RealmRow, setKV } from '../lib/db';
 import { loadCatalog, SITE } from '../lib/directory';
+import { type HouseList, houseLists } from '../lib/questlines';
 import { recommend } from '../lib/recs';
 import type { PodcastRef, Profile } from '../lib/types';
 import { shuffle, uid } from '../lib/util';
 import { NPCS, npcAnswer, THREADS } from './npcs';
-import { BOARDS, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type Thread, type WallNote } from './types';
+import { BOARDS, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type SharedQuestline, type Thread, type WallNote } from './types';
 
 /**
  * A complete realm that lives on this device. Anything written here is visible to nobody else,
@@ -307,6 +308,25 @@ export class PracticeRealm implements Realm {
   async saveReview(podcast: PodcastRef, stars: number, text: string) {
     const id = `review-${podcast.id}`;
     await put('review', id, podcast.id, Date.now(), { id, by: this.me().id, podcast, stars, text, at: Date.now() });
+  }
+
+  /** The regulars have made a few, and whatever the hero lets others see is on the wall as well. */
+  private async wallOfQuestlines(): Promise<SharedQuestline[]> {
+    const hosts = ['npc-orsa', 'npc-sable', 'npc-pim', 'npc-tam'];
+    const house = houseLists((await loadCatalog()).shows).map((q: HouseList, i) => ({ ...q, by: hosts[i % hosts.length], visibility: 'public' as const, at: Date.now() - (i + 2) * 86400e3 * 3, cheers: 9 - i * 2 }));
+    const own = (await db.questlines.toArray()).filter((q) => !q.deleted && q.visibility !== 'private').map((q) => ({ ...q, by: this.me().id, at: q.updatedAt, cheers: 0 }));
+    const hidden = await this.hidden();
+    return Promise.all(
+      [...own, ...house]
+        .filter((q) => !hidden.has(q.by))
+        .map(async ({ by, cheers, ...q }) => ({ id: q.id, name: q.name, about: q.about, icon: q.icon, shows: q.shows, visibility: q.visibility, at: q.at, author: this.who(by), mine: this.isMe(by), ...(await this.cheersFor(q.id, cheers)) })),
+    );
+  }
+  async questlines({ author, podcastId }: { author?: string; podcastId?: string }) {
+    return (await this.wallOfQuestlines()).filter((q) => q.shows.length && (!author || (this.isMe(author) ? q.mine : q.author.id === author)) && (!podcastId || q.shows.some((s) => s.podcast.id === podcastId)));
+  }
+  async questline(id: string) {
+    return (await this.wallOfQuestlines()).find((q) => q.id === id) ?? null;
   }
 
   /* -------------------------------------------------------------- ravens */

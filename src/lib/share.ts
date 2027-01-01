@@ -50,6 +50,10 @@ export async function shareTrack(t: Track, at?: number): Promise<void> {
   if (await send(t.title, `${t.title}, from ${t.podcastTitle}:`, url)) await deed('share', `${t.id}:${Date.now()}`, `Shared ${t.title}`);
 }
 
+export async function shareQuestline(q: { id: string; name: string }): Promise<void> {
+  if (await send(q.name, `${q.name}, a questline on Jaskier:`, linkTo(`/questline/${q.id}`))) await deed('share', `${q.id}:${Date.now()}`, `Shared ${q.name}`);
+}
+
 export async function shareHero(username: string, name: string): Promise<void> {
   await send(name, `${name} on Jaskier`, linkTo(`/hero/${username}`));
 }

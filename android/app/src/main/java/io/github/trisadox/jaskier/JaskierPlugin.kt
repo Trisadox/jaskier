@@ -25,6 +25,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.trisadox.jaskier.downloads.Download
+import io.github.trisadox.jaskier.downloads.Downloads
 import io.github.trisadox.jaskier.feeds.FeedWorker
 import io.github.trisadox.jaskier.feeds.WatchedFeed
 import io.github.trisadox.jaskier.feeds.XmlText
@@ -40,6 +41,7 @@ import io.github.trisadox.jaskier.player.state
 import io.github.trisadox.jaskier.player.toJson
 import io.github.trisadox.jaskier.util.list
 import io.github.trisadox.jaskier.util.number
+import io.github.trisadox.jaskier.util.rounded
 import io.github.trisadox.jaskier.util.text
 import io.github.trisadox.jaskier.util.toJsonArray
 import io.github.trisadox.jaskier.widget.JaskierWidget
@@ -139,9 +141,13 @@ class JaskierPlugin : Plugin(), Hub.Listener {
     fun next(call: PluginCall) = player(call) { it.next() }
 
     @PluginMethod
+    fun finish(call: PluginCall) = player(call) { it.finish() }
+
+    @PluginMethod
     fun seekTo(call: PluginCall) {
         val position = call.data.number("position")
-        player(call) { it.seekTo(position) }
+        val listen = call.data.optBoolean("listen")
+        player(call) { it.seekTo(position, listen) }
     }
 
     @PluginMethod
@@ -153,9 +159,11 @@ class JaskierPlugin : Plugin(), Hub.Listener {
     @PluginMethod
     fun setPlayback(call: PluginCall) {
         val speed = if (call.data.isNull("speed")) null else call.data.number("speed", 1.0)
+        val volume = if (call.data.isNull("volume")) null else call.data.number("volume", 1.0)
         val trimSilence = call.getBoolean("trimSilence")
-        val boost = call.getBoolean("boost")
-        player(call) { it.setPlayback(speed, trimSilence, boost) }
+        val skipAds = call.getBoolean("skipAds")
+        val skipCredits = call.getBoolean("skipCredits")
+        player(call) { it.setPlayback(speed, trimSilence, volume, skipAds, skipCredits) }
     }
 
     @PluginMethod
@@ -204,19 +212,22 @@ class JaskierPlugin : Plugin(), Hub.Listener {
 
     @PluginMethod
     fun download(call: PluginCall) {
-        val id = call.data.text("id")
-        val url = call.data.text("url").trim()
-        if (id.isEmpty() || url.isEmpty()) return call.reject("A download needs an id and a url")
-        val title = call.data.text("title")
-        val subtitle = call.data.text("subtitle")
-        app.downloads.enqueue(id, url, title, subtitle, call.data.optBoolean("wifiOnly")) { error ->
+        val orders = call.data.list("items")
+            .map { Downloads.Order(it.text("id"), it.text("url").trim(), it.text("title"), it.text("subtitle")) }
+            .filter { it.id.isNotEmpty() && it.url.isNotEmpty() }
+        app.downloads.enqueue(orders, call.data.optBoolean("wifiOnly")) { error ->
             if (error == null) call.resolve() else call.reject(error)
         }
     }
 
     @PluginMethod
-    fun removeDownload(call: PluginCall) = app.downloads.remove(call.data.text("id")) { call.resolve() }
+    fun removeDownloads(call: PluginCall) {
+        val ids = call.data.optJSONArray("ids") ?: JSONArray()
+        app.downloads.remove(List(ids.length()) { ids.optString(it) }) { call.resolve() }
+    }
 
+    @PluginMethod
+    fun getStorage(call: PluginCall) = work(call) { JSONObject().put("free", app.downloads.space()) }
     @PluginMethod
     fun listDownloads(call: PluginCall) = app.downloads.list { items ->
         call.finish(JSONObject().put("items", items.toJsonArray(Download::toJson)))
@@ -350,6 +361,11 @@ class JaskierPlugin : Plugin(), Hub.Listener {
 
     override fun onCompleted(track: Track) =
         send("completed", JSONObject().put("trackId", track.id).put("podcastId", track.podcastId))
+
+    override fun onSkipped(track: Track, credits: Boolean, from: Double, to: Double) = send(
+        "skipped",
+        JSONObject().put("trackId", track.id).put("credits", credits).put("from", from.rounded()).put("to", to.rounded()),
+    )
 
     override fun onDownload(download: Download) = send("download", download.toJson())
 

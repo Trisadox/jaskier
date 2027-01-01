@@ -4,7 +4,7 @@ import { dailyBounties, festivalBounties, festivalOn, festivalSpan, FESTIVALS, s
 import { ITEMS, itemById, merchantStock, ROAD } from '../src/game/items';
 import { listenXp, RANKS, standing } from '../src/game/ranks';
 import { streakFrom } from '../src/game/stats';
-import type { Track } from '../src/lib/types';
+import type { Podcast, Track } from '../src/lib/types';
 import { addDays, dayKey } from '../src/lib/util';
 
 vi.mock('../src/lib/directory', async (original) => ({
@@ -12,7 +12,7 @@ vi.mock('../src/lib/directory', async (original) => ({
   loadCatalog: async () => ({ builtAt: 0, shows: [] }),
 }));
 
-const { db } = await import('../src/lib/db');
+const { db, save } = await import('../src/lib/db');
 const engine = await import('../src/game/engine');
 const { useUi } = await import('../src/ui/store');
 
@@ -225,11 +225,28 @@ describe('engine', () => {
     expect(await db.badges.get('ten-hours')).toBeUndefined();
   });
 
-  it('finds the next unheard story chapter', async () => {
-    await db.episodes.bulkPut([1, 2, 3].map((n) => ({ ...track(n, { publishedAt: n * 86400e3 }), guid: `${n}`, summary: '' })));
+  it('knows which chapters follow', async () => {
+    const day = (n: number, over = {}) => ({ ...track(n, { publishedAt: n * 86400e3, ...over }), guid: `${n}`, summary: '' });
+    await db.episodes.bulkPut([day(1), day(2), day(3), day(4), { ...day(9, { publishedAt: 2.5 * 86400e3 }), kind: 'bonus' as const }]);
     await engine.markHeard([track(2)], true);
-    expect(await engine.nextChapter({ id: 'show-1' })).toBe('ep-1');
-    expect(await engine.nextChapter({ id: 'show-1' }, 'ep-1')).toBe('ep-3');
-    expect(await engine.nextChapter({ id: 'show-1' }, 'ep-3')).toBeUndefined();
+    const after = async (n: number, again = false, over = {}) => (await engine.chaptersAfter(track(n, { publishedAt: n * 86400e3, ...over }), 9, again)).map((e) => e.id);
+    expect(await after(1)).toEqual(['ep-3', 'ep-4']);
+    expect(await after(1, true)).toEqual(['ep-2', 'ep-3', 'ep-4']);
+    // An extra from between the second and the third.
+    expect(await after(9, false, { publishedAt: 2.5 * 86400e3 })).toEqual(['ep-3', 'ep-4']);
+    expect(await after(4)).toEqual([]);
+    // Everything was heard already, out of order. The story still goes on.
+    await engine.markHeard([track(3), track(4)], true);
+    expect(await after(2)).toEqual(['ep-3', 'ep-4']);
+    await save('subs', { id: 'show-1', podcast: { id: 'show-1' } as Podcast, acceptedAt: 1, seenAt: 1, settings: { order: 'newest' } });
+    expect(await after(3)).toEqual(['ep-1']);
+  });
+
+  it('keeps a chapter finished when somebody goes back for its credits', async () => {
+    await engine.completeTrack(track(1));
+    await engine.savePosition(track(1), 1200, 1800);
+    expect((await db.states.get('ep-1'))?.completed).toBe(true);
+    await engine.savePosition(track(1), 300, 1800, Date.now() + 3600e3);
+    expect((await db.states.get('ep-1'))?.completed).toBe(false);
   });
 });

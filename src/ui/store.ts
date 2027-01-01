@@ -15,6 +15,8 @@ export interface Toast {
   tone?: 'plain' | 'gold' | 'bad';
   /** Where tapping it leads. */
   to?: string;
+  /** What tapping it does. */
+  act?: { label: string; run: () => void };
 }
 
 export type Ceremony =
@@ -41,7 +43,7 @@ export const useUi = create<UiStore>((set, get) => ({
   toast: (t) => {
     const toast = { ...t, id: uid() };
     set({ toasts: [...get().toasts.slice(-3), toast] });
-    setTimeout(() => get().dismiss(toast.id), t.tone === 'bad' ? 7000 : 4600);
+    setTimeout(() => get().dismiss(toast.id), t.tone === 'bad' || t.act ? 7000 : 4600);
   },
   dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
   celebrate: (c) => set({ ceremonies: [...get().ceremonies, c] }),

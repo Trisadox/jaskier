@@ -5,10 +5,12 @@ import { SITE } from '../lib/directory';
 import { isNative } from '../lib/http';
 import type { Proof } from '../lib/links';
 import type { Avatar, Banner, PodcastRef, Profile, Showcase } from '../lib/types';
-import { BOARDS, type Camp, type CampState, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type SyncRow, type Thread, type WallNote } from './types';
+import { BOARDS, type Camp, type CampState, type CheerKind, type Conversation, type Message, type NewThread, type Person, type PostKind, type Realm, type Reply, type Review, type Rumour, type Session, type SharedQuestline, type SyncRow, type Thread, type WallNote } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
+
+const ref = (p: Row): PodcastRef => ({ id: text(p.id, 60), title: text(p.title, 200), author: text(p.author, 200), artwork: webLink(p.artwork), feedUrl: text(p.feedUrl, 2000), appleId: Number(p.appleId) || undefined });
 
 const at = (s: string) => Date.parse(s);
 const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
@@ -187,7 +189,6 @@ export class CloudRealm implements Realm {
 
   private toProfile(r: Row): Profile {
     const d: Row = r.data ?? {};
-    const ref = (p: Row): PodcastRef => ({ id: text(p.id, 60), title: text(p.title, 200), author: text(p.author, 200), artwork: webLink(p.artwork), feedUrl: text(p.feedUrl, 2000), appleId: Number(p.appleId) || undefined });
     const banner: Banner = d.banner?.kind === 'image' && this.portrait(d.banner.url) ? { kind: 'image', url: this.portrait(d.banner.url) } : { kind: 'scene', id: text(d.banner?.id, 40) || 'scene-tavern' };
     const base = newProfile({ id: r.id });
     return {
@@ -307,7 +308,7 @@ export class CloudRealm implements Realm {
 
   /* -------------------------------------------------------------- tavern */
 
-  private async mine(kind: 'thread' | 'reply' | 'review', ids: string[]): Promise<Set<string>> {
+  private async mine(kind: CheerKind, ids: string[]): Promise<Set<string>> {
     if (!this.me || !ids.length) return new Set();
     return new Set((check(await this.db.from('cheers').select('target').eq('kind', kind).in('target', ids)) as Row[]).map((r) => r.target));
   }
@@ -346,13 +347,13 @@ export class CloudRealm implements Realm {
     this.need();
     check(await this.db.from('replies').insert({ thread_id: thread, body }));
   }
-  async cheer(kind: 'thread' | 'reply' | 'review', id: string, on: boolean) {
+  async cheer(kind: CheerKind, id: string, on: boolean) {
     this.need();
     if (on) check(await this.db.from('cheers').insert({ kind, target: id }));
     else check(await this.db.from('cheers').delete().eq('kind', kind).eq('target', id));
   }
   async removePost(kind: PostKind, id: string) {
-    const table = { thread: 'threads', reply: 'replies', review: 'reviews', wall: 'wall_notes', message: '', profile: '' }[kind];
+    const table = { thread: 'threads', reply: 'replies', review: 'reviews', wall: 'wall_notes', message: '', profile: '', questline: '' }[kind];
     if (table) check(await this.db.from(table).delete().eq('id', id));
   }
   async report(kind: PostKind, target: string, reason: string) {
@@ -396,6 +397,35 @@ export class CloudRealm implements Realm {
   async saveReview(podcast: PodcastRef, stars: number, body: string) {
     this.need();
     check(await this.db.from('reviews').upsert({ podcast, stars, body }, { onConflict: 'author,podcast_id' }));
+  }
+
+  private async toQuestlines(rows: Row[]): Promise<SharedQuestline[]> {
+    const [who, cheered] = await Promise.all([this.people(rows.map((r) => r.author)), this.mine('questline', rows.map((r) => r.id))]);
+    return rows.map((r) => ({
+      id: r.id,
+      author: who(r.author),
+      name: text(r.name, 60),
+      about: text(r.about, 2000),
+      icon: text(r.icon, 40),
+      shows: (r.shows as Row[]).map((s) => ({ podcast: ref(s.podcast), note: text(s.note, 400) || undefined })),
+      visibility: r.visibility,
+      at: at(r.updated_at),
+      cheers: r.cheer_count,
+      cheered: cheered.has(r.id),
+      mine: r.author === this.me?.userId,
+    }));
+  }
+  async questlines({ author, podcastId }: { author?: string; podcastId?: string }) {
+    let q = this.db.from('questlines').select('*').eq('removed', false).gt('show_count', 0).order('cheer_count', { ascending: false }).order('updated_at', { ascending: false }).limit(40);
+    if (author) q = q.eq('author', author);
+    else q = q.gt('show_count', 1);
+    if (podcastId) q = q.contains('show_ids', [podcastId]);
+    return this.toQuestlines(check(await q) as Row[]);
+  }
+  async questline(id: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const row = check(await this.db.from('questlines').select('*').eq('id', id).maybeSingle());
+    return row ? (await this.toQuestlines([row]))[0] : null;
   }
 
   /* -------------------------------------------------------------- ravens */

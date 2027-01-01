@@ -1,0 +1,10 @@
+{
+  "name": "jaskier-scribe",
+  "private": true,
+  "type": "module",
+  "description": "Finds out where the story ends in podcast chapters. Kept apart from the app, which needs none of this.",
+  "dependencies": {
+    "@fugood/whisper.node": "1.2.0-rc.4",
+    "mpg123-decoder": "^1.0.3"
+  }
+}

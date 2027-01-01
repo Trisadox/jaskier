@@ -15,10 +15,12 @@
 **Listening**
 - Any podcast with an RSS feed, found by search, charts, guild hall or mood, or added by address
 - Story order by default, with trailers and promos kept apart
-- Speed, voice boost, silence trimming and intro skipping, for each show
+- The next chapter begins by itself. So does the one after it
+- Skips the adverts that a host put into a recording, and the credits once the story is over. Two switches, both off at first
+- Speed, loudness up to 400%, silence trimming and intro skipping, for each show
 - Up Next, playlists, bookmarks with notes, chapters, transcripts and a sleep timer that fades out
-- Rewinds a little after a break, and carries on with the next chapter
-- Downloads, new-chapter alerts, a home-screen widget and headset controls on Android
+- Downloads one chapter, everything you have not heard, or the whole show, and deletes each one after listening if you like
+- New-chapter alerts, a home-screen widget and headset controls on Android
 - Moves in from other apps with OPML, and out again whenever you like
 
 **The game**
@@ -30,6 +32,7 @@
 
 **The tavern**
 - Profiles with a coat of arms, frames, backdrops, titles, badges and twelve kinds of showcase
+- Questlines: shows gathered under one heading, as a folder for yourself or a list that others can follow
 - Discussion boards, reviews, private messages, companions and a leaderboard
 - Listen together at the same moment
 - Talk about chapters you have not heard stays hidden
@@ -46,7 +49,7 @@ Prefer plain words? Turn on **Speak the common tongue** in the Workshop, and "Qu
 |---|---|---|
 | Quests, XP, profile, tavern | Yes | Yes |
 | Plays with the screen off | Usually | Yes |
-| Downloads | If the show's host allows it | Yes |
+| Downloads, louder than recorded, skipping adverts and credits | If the show's host allows it | Yes |
 | Shows outside the built-in catalogue | Yes | Yes |
 | New-chapter alerts, widget, silence trimming | No | Yes |
 
@@ -90,8 +93,9 @@ cd android
 | `src/pages`, `src/ui`, `src/styles` | What you see |
 | `android/app/src/main/java` | The Android player, downloads, alerts and widget |
 | `supabase` | Tables, access rules and the feed reader for a shared realm |
+| `scripts/scribe` | Listens to endings at night and notes where each story is over. The notes are on the branch `marks` |
 
-[Research](docs/RESEARCH.md) explains what was borrowed from which app, and what to settle before a public launch.
+[Research](docs/RESEARCH.md) explains what was borrowed from which app, how adverts and endings are found, and what to settle before a public launch.
 
 ## Not there yet
 

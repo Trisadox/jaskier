@@ -46,6 +46,13 @@ jobs:
             echo "::warning::No release yet, so the download button points at GitHub"
           fi
       - run: npm run catalog
+      - name: Add where the stories end, as noted by the scribe
+        run: |
+          if git fetch --quiet --depth 1 origin marks; then
+            git archive FETCH_HEAD marks | tar -x -C public/catalog
+          else
+            echo "::warning::No notes, so no credits can be skipped"
+          fi
       - run: npm run build
       - run: node scripts/share-pages.mjs
       - uses: actions/configure-pages@v6

@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import { alive, db, deviceId, getKV, save, setKV } from '../lib/db';
+import { alive, db, deviceId, getKV, save, setKV, type StoredEpisode } from '../lib/db';
 import { guildFor } from '../lib/guilds';
 import { loadCatalog, refOf, storyOrder } from '../lib/directory';
-import type { Crest, EpisodeState, LedgerEntry, LedgerKind, ListenDay, Podcast, Profile, Track } from '../lib/types';
+import type { Crest, EpisodeState, LedgerEntry, LedgerKind, ListenDay, Profile, Track } from '../lib/types';
 import { addDays, dayKey, debounce, rng, sum, uid, weekKey } from '../lib/util';
 import { say, ui } from '../ui/store';
 import { BADGES, RARITY } from './badges';
@@ -308,13 +308,15 @@ export async function currentBonus(track: Track): Promise<number> {
 export async function savePosition(track: Track, position: number, duration: number, at = Date.now()): Promise<void> {
   const old = await db.states.get(track.id);
   if (old?.lastPlayedAt && old.lastPlayedAt > at) return;
+  // Going back for the credits is not a fresh start.
+  const again = at - (old?.completedAt ?? 0) > 10 * 60e3 && position > 30 && position < (duration || Infinity) - 60;
   await save('states', {
     ...(old ?? { id: track.id, podcastId: track.podcastId, completed: false, plays: 0 }),
     track: { ...track, duration: duration || track.duration },
     position,
     duration: duration || old?.duration || track.duration,
     // Starting a finished chapter again begins a fresh listen without losing the old medal.
-    completed: old?.completed && position > 30 && position < (duration || Infinity) - 60 ? false : (old?.completed ?? false),
+    completed: !!old?.completed && !again,
     lastPlayedAt: at,
     deleted: false,
   } as EpisodeState);
@@ -389,14 +391,26 @@ async function checkShow(podcastId: string): Promise<void> {
   if (fresh) ui().celebrate({ kind: 'show', podcast, chapters: chapters.length, tier, xp, coins });
 }
 
-/** The next unheard story chapter after (or from the start of) a show. */
-export async function nextChapter(podcast: Pick<Podcast, 'id'>, afterId?: string): Promise<string | undefined> {
-  const order = storyOrder((await db.episodes.where('podcastId').equals(podcast.id).toArray()).filter((e) => e.kind === 'full'));
-  const states = new Map((await db.states.where('podcastId').equals(podcast.id).toArray()).map((s) => [s.id, s]));
-  const from = afterId ? order.findIndex((e) => e.id === afterId) + 1 : 0;
-  return order.slice(from).find((e) => !states.get(e.id)?.completed)?.id;
+/**
+ * The chapters that follow one, in the order in which its show is heard. Chapters that were heard before are passed
+ * over, unless this one is being heard again as well or nothing new is left.
+ */
+export async function chaptersAfter(track: Pick<Track, 'id' | 'podcastId' | 'publishedAt'>, count: number, again = false): Promise<StoredEpisode[]> {
+  const [all, states, sub] = await Promise.all([
+    db.episodes.where('podcastId').equals(track.podcastId).toArray(),
+    db.states.where('podcastId').equals(track.podcastId).toArray(),
+    db.subs.get(track.podcastId),
+  ]);
+  const newestFirst = !!sub && !sub.deleted && sub.settings.order === 'newest';
+  const order = storyOrder(all.filter((e) => e.kind === 'full'));
+  if (newestFirst) order.reverse();
+  const at = order.findIndex((e) => e.id === track.id);
+  // After an extra the story goes on where it was when the extra came out.
+  const rest = at >= 0 ? order.slice(at + 1) : order.filter((e) => (newestFirst ? e.publishedAt < track.publishedAt : e.publishedAt > track.publishedAt));
+  const heard = new Set(alive(states).flatMap((s) => (s.completed ? [s.id] : [])));
+  const fresh = again ? [] : rest.filter((e) => !heard.has(e.id));
+  return (fresh.length ? fresh : rest).slice(0, count);
 }
-
 /* ---------------------------------------------------- bounties and badges */
 
 export interface BoardState {

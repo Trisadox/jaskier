@@ -14,6 +14,16 @@
         <item quantity="other">%1$d new quests are posted</item>
     </plurals>
 
+    <string name="channel_downloads">Downloads</string>
+    <string name="packing">Packing your satchel</string>
+    <string name="packing_progress">%1$d of %2$d chapters</string>
+    <string name="packed">Your satchel is packed</string>
+    <plurals name="packed_count">
+        <item quantity="one">%1$d chapter is ready for the road</item>
+        <item quantity="other">%1$d chapters are ready for the road</item>
+    </plurals>
+    <string name="stop">Stop</string>
+
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="next_episode">Next episode</string>

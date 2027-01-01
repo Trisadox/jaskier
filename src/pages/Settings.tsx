@@ -53,9 +53,11 @@ function Listening() {
       <Choice label="Usual speed" value={s.speed} set={(speed) => s.set({ speed })} options={[0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2, 2.5, 3].map((n) => [n, `${n}x`])} />
       <Choice label="Skip back" value={s.skipBack} set={(skipBack) => s.set({ skipBack })} options={[5, 10, 15, 30, 45, 60].map((n) => [n, `${n} seconds`])} />
       <Choice label="Skip forward" value={s.skipForward} set={(skipForward) => s.set({ skipForward })} options={[10, 15, 30, 45, 60, 90].map((n) => [n, `${n} seconds`])} />
+      <Choice label="Loudness" value={s.volume} set={(volume) => s.set({ volume })} options={[...new Set([1, 1.5, 2, 2.5, 3, 4, s.volume])].sort((a, b) => a - b).map((n) => [n, n === 1 ? 'As recorded' : `${Math.round(n * 100)}%`])} hint="For recordings that stay quiet at full volume." />
       <Switch title="Play the next chapter automatically" on={s.autoAdvance} set={(autoAdvance) => s.set({ autoAdvance })} />
       <Switch title="Carry on with the story" hint="When Up Next is empty, continue with the next chapter of the same show." on={s.autoContinue} set={(autoContinue) => s.set({ autoContinue })} />
-      <Switch title="Boost voices" on={s.boost} set={(boost) => s.set({ boost })} />
+      <Switch title="Skip adverts" hint={`Leaves out what a host put into a recording. Messages that the makers read out themselves stay.${isNative ? '' : ' In a browser this works where the host allows it, and loads each chapter twice.'}`} on={s.skipAds} set={(skipAds) => s.set({ skipAds })} />
+      <Switch title="Skip the credits" hint="Goes on where the story ends, before the cast list, the thanks and the plugs. Works for shows whose endings have been noted, or where you marked one yourself in the player." on={s.skipCredits} set={(skipCredits) => s.set({ skipCredits })} />
       <Switch title="Trim silence" disabled={!isNative} hint={isNative ? 'Off by default, because in drama the silence is part of the performance.' : 'Available in the Android app.'} on={isNative && s.trimSilence} set={(trimSilence) => s.set({ trimSilence })} />
       <Switch title="Unpack finished chapters" hint="Delete downloads once you have heard them." on={s.removeWhenDone} set={(removeWhenDone) => s.set({ removeWhenDone })} />
       {isNative && (

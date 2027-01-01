@@ -11,6 +11,9 @@ object Hub {
         /** [tick] marks the regular progress report during playback, as opposed to a real change. */
         fun onState(state: PlayerState, tick: Boolean)
         fun onCompleted(track: Track)
+
+        /** Something was left out: adverts, or the credits and all that follows them. Times are seconds. */
+        fun onSkipped(track: Track, credits: Boolean, from: Double, to: Double)
         fun onDownload(download: Download)
         fun onFeedsUpdated(podcastIds: List<String>)
     }

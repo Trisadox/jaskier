@@ -120,12 +120,13 @@ export async function factsBetween(from: string, to: string): Promise<Facts> {
 }
 
 export async function computeStats(extra: { companions?: number; crest?: boolean } = {}): Promise<HeroStats> {
-  const [dayRows, ledgerRows, badges, subs, playlists] = await Promise.all([
+  const [dayRows, ledgerRows, badges, subs, playlists, questlines] = await Promise.all([
     db.days.toArray(),
     db.ledger.toArray(),
     db.badges.toArray(),
     db.subs.toArray(),
     db.playlists.toArray(),
+    db.questlines.toArray(),
   ]);
   const days = [...mergeDays(alive(dayRows)).values()];
   const ledger = alive(ledgerRows);
@@ -152,6 +153,7 @@ export async function computeStats(extra: { companions?: number; crest?: boolean
     relistens: chapters.filter((c) => c.id.includes('#')).length,
     bookmarks: facts.bookmarks,
     playlists: alive(playlists).length,
+    questlines: alive(questlines).filter((q) => q.visibility !== 'private' && q.shows.length >= 3).length,
     bounties: ledger.filter((l) => l.kind === 'bounty').length,
     festivals: ledger.filter((l) => l.kind === 'event' && l.ref === 'festival-complete').length,
     festivalQuests: ledger.filter((l) => l.kind === 'event').length,

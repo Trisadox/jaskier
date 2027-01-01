@@ -7,7 +7,9 @@ export const DEFAULTS: Settings = {
   speed: 1,
   // Off by default: in audio drama the silence is part of the performance.
   trimSilence: false,
-  boost: false,
+  volume: 1,
+  skipAds: false,
+  skipCredits: false,
   skipBack: 15,
   skipForward: 30,
   autoAdvance: true,
@@ -33,9 +35,11 @@ function guessCountry(): string {
 }
 
 function load(): Settings {
-  let saved: Partial<Settings> = {};
+  let saved: Partial<Settings> & { boost?: boolean } = {};
   try {
-    saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as typeof saved;
+    if (saved.boost) saved.volume ??= 2;
+    delete saved.boost;
   } catch {
     /* a damaged entry falls back to defaults */
   }

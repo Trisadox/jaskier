@@ -1,16 +1,17 @@
 import { create } from 'zustand';
-import { boardState, completeTrack, currentBonus, nextChapter, recordListening, savePosition, useHero } from '../game/engine';
+import { boardState, chaptersAfter, completeTrack, currentBonus, recordListening, savePosition, useHero } from '../game/engine';
 import { computeStats } from '../game/stats';
 import { alive, db, getKV, save, setKV } from '../lib/db';
 import { refreshShow, storyOrder, toTrack } from '../lib/directory';
 import type { Chapter } from '../lib/feedParser';
 import { chaptersFromNotes, loadChapters } from '../lib/formats';
 import { isNative } from '../lib/http';
+import { markOf } from '../lib/marks';
 import { settings, useSettings } from '../lib/settings';
-import type { ShowSettings, Track } from '../lib/types';
-import { dayKey, debounce, pool, uid } from '../lib/util';
+import type { Podcast, ShowSettings, Track } from '../lib/types';
+import { dayKey, debounce, fmtClock, plural, pool, uid } from '../lib/util';
 import { complain, say, ui } from '../ui/store';
-import { type DownloadStatus, JaskierNative, type NativeSleep, type NativeState, type NativeTrack } from './native';
+import { type DownloadStatus, JaskierNative, type NativeSleep, type NativeState, type NativeTrack, type Skipped } from './native';
 import { WebEngine } from './webEngine';
 
 export interface PlayerState {
@@ -22,8 +23,18 @@ export interface PlayerState {
   buffered: number;
   speed: number;
   trimSilence: boolean;
-  boost: boolean;
+  volume: number;
+  skipAds: boolean;
+  skipCredits: boolean;
+  /** Adverts found in the recording so far. */
+  adverts: [from: number, to: number][];
+  /** Where the story ends and the makers begin to speak, once that is known. */
+  credits: number | null;
+  /** This host does not let a browser look into its recordings, so nothing can be skipped or made louder. */
+  sealed: boolean;
   queue: Track[];
+  /** What plays by itself once Up Next is empty. */
+  upcoming: Track[];
   sleep: NativeSleep;
   chapters: Chapter[];
   /** Bonus on XP for the current show, 0.15 = +15%. */
@@ -40,8 +51,14 @@ export const usePlayer = create<PlayerState>(() => ({
   buffered: 0,
   speed: 1,
   trimSilence: false,
-  boost: false,
+  volume: 1,
+  skipAds: false,
+  skipCredits: false,
+  adverts: [],
+  credits: null,
+  sealed: false,
   queue: [],
+  upcoming: [],
   sleep: { mode: 'off' },
   chapters: [],
   bonus: 0,
@@ -57,6 +74,19 @@ async function careFor(podcastId: string): Promise<ShowSettings> {
   return sub && !sub.deleted ? sub.settings : {};
 }
 
+type Care = Pick<PlayerState, 'speed' | 'trimSilence' | 'volume' | 'skipAds' | 'skipCredits'>;
+
+/** How a show is played: its own settings, and the usual ones for the rest. */
+function careOf(own: ShowSettings): Care {
+  const s = settings();
+  return {
+    speed: own.speed ?? s.speed,
+    trimSilence: own.trimSilence ?? s.trimSilence,
+    volume: own.volume ?? (own.boost ? 2 : s.volume),
+    skipAds: own.skipAds ?? s.skipAds,
+    skipCredits: own.skipCredits ?? s.skipCredits,
+  };
+}
 /** Pick the story back up a little earlier the longer it has been put down. */
 export function rewindFor(lastPlayedAt: number | undefined, now = Date.now()): number {
   const away = lastPlayedAt ? (now - lastPlayedAt) / 60e3 : 0;
@@ -64,8 +94,7 @@ export function rewindFor(lastPlayedAt: number | undefined, now = Date.now()): n
 }
 
 async function toNative(track: Track, from?: number): Promise<NativeTrack> {
-  const [care, state] = await Promise.all([careFor(track.podcastId), db.states.get(track.id)]);
-  const s = settings();
+  const [own, state, credits] = await Promise.all([careFor(track.podcastId), db.states.get(track.id), markOf(track)]);
   const resume = state && !state.completed && !state.deleted ? Math.max(0, state.position - rewindFor(state.lastPlayedAt)) : 0;
   return {
     id: track.id,
@@ -76,13 +105,28 @@ async function toNative(track: Track, from?: number): Promise<NativeTrack> {
     artwork: track.artwork,
     duration: track.duration,
     startAt: from ?? resume,
-    skipIntro: care.skipIntro ?? 0,
-    skipOutro: care.skipOutro ?? 0,
-    speed: care.speed ?? s.speed,
-    trimSilence: care.trimSilence ?? s.trimSilence,
-    boost: care.boost ?? s.boost,
+    skipIntro: own.skipIntro ?? 0,
+    skipOutro: own.skipOutro ?? 0,
+    ...careOf(own),
+    // Megaphone writes the length of a file into its feeds that carried the adverts of that day.
+    told: /megaphone/i.test(track.audioUrl) ? 0 : track.duration,
+    credits,
     genres: track.genres ?? [],
   };
+}
+
+/* ------------------------------------------------------- what comes next */
+
+/** This chapter was heard before, so what follows it is wanted again, too. */
+let rehearing: string | undefined;
+
+/** The chapters of a show may not be on this device, for example when it was accepted on another one. */
+async function knowShow(track: Track): Promise<Podcast | undefined> {
+  const have = await db.podcasts.get(track.podcastId);
+  if (have && (await db.episodes.where('podcastId').equals(track.podcastId).count())) return have;
+  if (!have && !track.feedUrl) return undefined;
+  const { podcastId: id, appleId, feedUrl = '', podcastTitle: title, artwork, genres = [] } = track;
+  return refreshShow(have ?? { id, appleId, feedUrl, title, author: '', description: '', artwork, genres }).catch(() => have);
 }
 
 /** What plays once Up Next runs dry: the following chapters of the same story. */
@@ -90,18 +134,40 @@ async function continuation(after: Track, count: number): Promise<Track[]> {
   if (!settings().autoContinue) return [];
   const podcast = await db.podcasts.get(after.podcastId);
   if (!podcast) return [];
-  const out: Track[] = [];
-  let last = after.id;
-  while (out.length < count) {
-    const id = await nextChapter(podcast, last);
-    const ep = id ? await db.episodes.get(id) : undefined;
-    if (!ep) break;
-    out.push(toTrack(ep, podcast));
-    last = ep.id;
-  }
-  return out;
+  return (await chaptersAfter(after, count, after.id === rehearing)).map((e) => toTrack(e, podcast));
 }
 
+/** Enough to keep going for days without the app being opened. */
+const AHEAD = 40;
+
+async function followers(track: Track): Promise<Track[]> {
+  const queue = get().queue.filter((t) => t.id !== track.id);
+  const ids = new Set([track.id, ...queue.map((t) => t.id)]);
+  return (await continuation(queue.at(-1) ?? track, AHEAD)).filter((t) => !ids.has(t.id));
+}
+
+async function upcomingNative(track: Track): Promise<NativeTrack[]> {
+  const upcoming = await followers(track);
+  if (get().track?.id === track.id) set({ upcoming });
+  if (!settings().autoAdvance) return [];
+  return Promise.all([...get().queue.filter((t) => t.id !== track.id), ...upcoming].slice(0, 60).map((t) => toNative(t)));
+}
+
+/** Says what comes next, to the screen and to the Android player. */
+async function planAhead(): Promise<void> {
+  const { track } = get();
+  if (!track) return;
+  const tracks = await upcomingNative(track);
+  if (!web && get().track?.id === track.id) await JaskierNative.setUpcoming({ tracks });
+}
+
+/** Makes sure that the story goes on by itself, also when its chapters were not at hand as this one began. */
+async function topUp(track: Track): Promise<void> {
+  const last = get().queue.at(-1) ?? track;
+  const podcast = await knowShow(last);
+  if (podcast && settings().autoContinue && !(await continuation(last, 1)).length) await refreshShow(podcast).catch(() => undefined);
+  if (get().track?.id === track.id) await planAhead();
+}
 /* ------------------------------------------------------------- the engine */
 
 const web = isNative
@@ -112,6 +178,7 @@ const web = isNative
         set(s);
       },
       onEnded: () => void webEnded(),
+      onSkipped: (s) => told(s),
       onListen: (seconds, content) => {
         const { track, position, duration } = get();
         if (!track) return;
@@ -123,40 +190,75 @@ const web = isNative
     });
 
 async function webEnded() {
-  const { track } = get();
+  const { track, queue, upcoming } = get();
   if (!track) return;
   const stop = web!.resting || !settings().autoAdvance;
+  const next = queue[0] ?? upcoming[0];
   await completeTrack(track);
-  await tidyDownload(track.id);
+  await tidyDownload(track);
   if (get().track?.id !== track.id) return;
-  const [next] = get().queue.length ? get().queue : await continuation(track, 1);
-  if (!next || stop) {
-    set({ playing: false, position: 0 });
-    return;
-  }
-  await playTrack(next);
+  set({ position: 0 });
+  if (next && !stop) await playTrack(next);
+  else set({ playing: false });
 }
 
-async function tidyDownload(id: string) {
-  if (settings().removeWhenDone && (await db.downloads.get(id))) await removeDownload(id);
+/** Says what was left out, and offers to hear it after all. */
+function told({ trackId, credits, from, to }: Skipped) {
+  const { track, queue, upcoming } = get();
+  const heard = [track, ...queue, ...upcoming].find((t) => t?.id === trackId) ?? (just?.id === trackId ? just : undefined);
+  const span = fmtClock(Math.max(1, to - from));
+  ui().toast({
+    icon: credits ? 'theater-curtains' : 'hourglass',
+    title: credits ? 'The tale is told' : 'Adverts skipped',
+    text: credits ? `${span} of credits skipped.` : `${span} that did not belong to it.`,
+    act: heard && {
+      label: 'Hear it',
+      run: () => {
+        if (get().track?.id === trackId) listenTo(from);
+        else void playTrack(heard, { from: Math.max(0, from - 2), whole: true });
+      },
+    },
+  });
 }
 
+/** Go to something that is usually skipped, and hear it this time. */
+export function listenTo(position: number) {
+  set({ position });
+  if (web) web.seek(position, true);
+  else void JaskierNative.seekTo({ position, listen: true });
+}
+
+async function tidyDownload(track: Track) {
+  const { removeWhenDone = settings().removeWhenDone } = await careFor(track.podcastId);
+  if (removeWhenDone && (await db.downloads.get(track.id))) await removeDownloads([track.id]);
+}
 /* ---------------------------------------------------------------- playing */
 
 let current = 0;
+/** What played before this. */
+let just: Track | undefined;
 
 async function present(track: Track, native: NativeTrack) {
   const token = ++current;
+  const before = get();
+  if (before.track && before.track.id !== track.id) just = before.track;
+  const { speed, trimSilence, volume, skipAds, skipCredits } = native;
   set({
     track,
     position: native.startAt || native.skipIntro,
     duration: native.duration,
-    speed: native.speed,
-    trimSilence: native.trimSilence,
-    boost: native.boost,
+    speed,
+    trimSilence,
+    volume,
+    skipAds,
+    skipCredits,
+    adverts: [],
+    credits: null,
+    sealed: false,
     chapters: [],
     error: undefined,
-    queue: get().queue.filter((t) => t.id !== track.id),
+    queue: before.queue.filter((t) => t.id !== track.id),
+    upcoming: before.upcoming.filter((t) => t.id !== track.id),
   });
   useHero.setState({ sessionXp: 0 });
   await setKV('now', track);
@@ -169,11 +271,14 @@ async function present(track: Track, native: NativeTrack) {
   if (token === current && chapters.length) set({ chapters });
 }
 
-export async function playTrack(track: Track, opts: { from?: number; autoplay?: boolean } = {}): Promise<void> {
+/** With `whole` nothing is skipped at the end this time. */
+export async function playTrack(track: Track, opts: { from?: number; autoplay?: boolean; whole?: boolean } = {}): Promise<void> {
   const before = get();
   if (before.track?.id === track.id && opts.from === undefined && opts.autoplay !== false) return resume();
   if (before.track && before.position > 0) await savePosition(before.track, before.position, before.duration);
+  rehearing = (await db.states.get(track.id))?.completed ? track.id : undefined;
   const native = await toNative(track, opts.from);
+  if (opts.whole) Object.assign(native, { skipCredits: false, skipOutro: 0 });
   const showing = present(track, native);
   if (opts.autoplay !== false) {
     await savePosition(track, native.startAt, track.duration);
@@ -186,15 +291,7 @@ export async function playTrack(track: Track, opts: { from?: number; autoplay?: 
   }
   await persistQueue();
   await showing;
-}
-
-async function upcomingNative(track: Track): Promise<NativeTrack[]> {
-  if (!settings().autoAdvance) return [];
-  const queue = get().queue.filter((t) => t.id !== track.id);
-  const tail = await continuation(queue.at(-1) ?? track, 12);
-  const ids = new Set([track.id, ...queue.map((t) => t.id)]);
-  const all = [...queue, ...tail.filter((t) => !ids.has(t.id))].slice(0, 60);
-  return Promise.all(all.map((t) => toNative(t)));
+  void topUp(track);
 }
 
 export function resume() {
@@ -226,8 +323,8 @@ export function seek(to: number) {
 export const seekBy = (delta: number) => seek(get().position + delta);
 
 export async function playNext(): Promise<void> {
-  const { queue, track } = get();
-  const next = queue[0] ?? (track ? (await continuation(track, 1))[0] : undefined);
+  const { queue, track, upcoming } = get();
+  const next = queue[0] ?? upcoming[0] ?? (track ? (await continuation(track, 1))[0] : undefined);
   if (next) await playTrack(next);
   else say('The road ends here', 'Add something to Up Next to keep walking.', 'wooden-sign');
 }
@@ -238,22 +335,66 @@ export async function stop(): Promise<void> {
   if (web) web.stop();
   else await JaskierNative.stop();
   current++;
-  set({ track: null, playing: false, position: 0, duration: 0, chapters: [], error: undefined, sleep: { mode: 'off' } });
+  set({ track: null, playing: false, position: 0, duration: 0, chapters: [], adverts: [], credits: null, upcoming: [], error: undefined, sleep: { mode: 'off' } });
   ui().openPlayer(false);
   await setKV('now', null);
 }
 
 /** Change live playback, remembering it for this show when it has been accepted, otherwise everywhere. */
-export async function setPlayback(patch: { speed?: number; trimSilence?: boolean; boost?: boolean }): Promise<void> {
-  set(patch);
-  if (web) web.playback(patch);
-  else await JaskierNative.setPlayback(patch);
+export async function setPlayback(patch: Partial<Pick<Care, 'speed' | 'trimSilence' | 'volume'>>): Promise<void> {
+  apply(patch);
   const { track } = get();
   const sub = track && (await db.subs.get(track.podcastId));
   if (sub && !sub.deleted) await save('subs', { ...sub, settings: { ...sub.settings, ...patch } });
   else settings().set(patch);
 }
 
+/** Leave adverts or credits out everywhere, or only in this show when it has a rule of its own. */
+export async function setSkips(patch: Partial<Pick<Care, 'skipAds' | 'skipCredits'>>): Promise<void> {
+  const { track } = get();
+  const sub = track && (await db.subs.get(track.podcastId));
+  const own = !!sub && !sub.deleted && Object.keys(patch).some((k) => sub.settings[k as keyof typeof patch] !== undefined);
+  if (own) await save('subs', { ...sub, settings: { ...sub.settings, ...patch } });
+  else settings().set(patch);
+  await careChanged();
+}
+
+function apply(patch: Partial<Care>) {
+  set(patch);
+  if (web) web.playback(patch);
+  else void JaskierNative.setPlayback(patch);
+}
+
+/** Settings were changed somewhere: bring what plays now, and what follows, in line. */
+export async function careChanged(): Promise<void> {
+  const { track, ...before } = get();
+  if (!track) return;
+  const care = careOf(await careFor(track.podcastId));
+  const changed = Object.fromEntries(Object.entries(care).filter(([k, v]) => before[k as keyof Care] !== v));
+  if (get().track?.id === track.id && Object.keys(changed).length) apply(changed);
+  await planAhead();
+}
+
+/** Seconds of the show itself that are left, without adverts behind it. */
+export function restOfShow(): number {
+  const { position, duration, adverts } = get();
+  const last = adverts.at(-1);
+  return (last && last[1] > duration - 2 ? last[0] : duration) - position;
+}
+
+/** The listener has heard enough: the rest is not part of the story, here and in all other chapters of the show. */
+export async function endHere(): Promise<void> {
+  const { track } = get();
+  if (!track) return;
+  const skipOutro = Math.round(restOfShow());
+  const sub = await db.subs.get(track.podcastId);
+  const mine = !!sub && !sub.deleted && skipOutro > 0;
+  if (mine) await save('subs', { ...sub, settings: { ...sub.settings, skipOutro } });
+  say('The tale ends here', mine ? `From now on ${track.podcastTitle} stops ${fmtClock(skipOutro)} before its end.` : 'Accept this quest, and the next chapters will stop at the same place.', 'theater-curtains');
+  await planAhead();
+  if (web) web.finish();
+  else await JaskierNative.finish();
+}
 export function setSleep(o: { minutes?: number; episodes?: number }) {
   if (web) web.setSleep(o);
   else void JaskierNative.setSleep(o);
@@ -268,8 +409,7 @@ async function persistQueue() {
 async function changeQueue(queue: Track[]) {
   set({ queue });
   await persistQueue();
-  const { track } = get();
-  if (!web && track) await JaskierNative.setUpcoming({ tracks: await upcomingNative(track) });
+  await planAhead();
 }
 
 export async function enqueue(track: Track, where: 'next' | 'last'): Promise<void> {
@@ -288,13 +428,32 @@ export const clearQueue = () => changeQueue([]);
 /* -------------------------------------------------------------- downloads */
 
 export async function download(track: Track): Promise<void> {
-  const row = { id: track.id, podcastId: track.podcastId, status: 'queued' as DownloadStatus, progress: 0, bytes: 0, total: 0, at: Date.now() };
-  await db.downloads.put(row);
+  // What is known of the chapter has to outlast its show.
   if (!(await db.states.get(track.id))) await savePosition(track, 0, track.duration, 0);
+  await downloadMany([track]);
+}
+
+/** Pack chapters for the road, in this order. Those that are packed already stay as they are. */
+export async function downloadMany(tracks: Track[]): Promise<void> {
+  const have = await db.downloads.bulkGet(tracks.map((t) => t.id));
+  const wanted = tracks.filter((_, i) => !have[i] || have[i].status === 'failed');
+  if (!wanted.length) return;
+  const at = Date.now();
+  await db.downloads.bulkPut(wanted.map((t, i) => ({ id: t.id, podcastId: t.podcastId, status: 'queued' as DownloadStatus, progress: 0, bytes: 0, total: 0, at: at - i })));
   if (isNative) {
-    await JaskierNative.download({ id: track.id, url: track.audioUrl, title: track.title, subtitle: track.podcastTitle, wifiOnly: settings().wifiOnly });
+    await JaskierNative.download({ items: wanted.map((t) => ({ id: t.id, url: t.audioUrl, title: t.title, subtitle: t.podcastTitle })), wifiOnly: settings().wifiOnly });
     return;
   }
+  let refused = false;
+  await pool(wanted, 2, async (t) => {
+    if (!refused && !(await fetchParcel(t))) refused = true;
+  });
+  if (refused) await db.downloads.bulkDelete((await db.downloads.bulkGet(wanted.map((t) => t.id))).flatMap((d) => (d?.status === 'queued' ? [d.id] : [])));
+}
+
+/** Downloads in the browser. False when the host does not allow it. */
+async function fetchParcel(track: Track): Promise<boolean> {
+  if (!(await db.downloads.get(track.id))) return true;
   try {
     const r = await fetch(track.audioUrl.replace(/^http:/, 'https:'), { credentials: 'omit' });
     if (!r.ok || !r.body) throw new Error(`The server answered ${r.status}.`);
@@ -308,25 +467,47 @@ export async function download(track: Track): Promise<void> {
       if (done) break;
       parts.push(value);
       bytes += value.length;
-      if (!(await db.downloads.get(track.id))) return void reader.cancel();
       if (Date.now() - shown > 500) {
         shown = Date.now();
-        await db.downloads.update(track.id, { status: 'running', bytes, total, progress: total ? bytes / total : 0 });
+        // Removed in the meantime.
+        if (!(await db.downloads.update(track.id, { status: 'running', bytes, total, progress: total ? bytes / total : 0 }))) {
+          void reader.cancel();
+          return true;
+        }
       }
     }
     await db.downloads.update(track.id, { status: 'done', bytes, total: bytes, progress: 1, blob: new Blob(parts, { type: r.headers.get('content-type') ?? 'audio/mpeg' }) });
-    say('Packed in your satchel', track.title, 'knapsack');
+    await parcelArrived(track.id);
+    return true;
   } catch (e) {
     await db.downloads.delete(track.id);
     complain('This host will not hand over parcels in a browser', e instanceof TypeError ? 'Streaming still works. The Android app can download it.' : e);
+    return !(e instanceof TypeError);
   }
 }
 
-export async function removeDownload(id: string): Promise<void> {
-  if (isNative) await JaskierNative.removeDownload({ id });
-  await db.downloads.delete(id);
+/** Says so when a parcel has arrived, but only once for a whole cartload. */
+let arrived = 0;
+async function parcelArrived(id: string) {
+  arrived++;
+  if (await db.downloads.where('status').anyOf('queued', 'running', 'paused').count()) return;
+  const count = arrived;
+  arrived = 0;
+  say('Packed in your satchel', count > 1 ? plural(count, 'chapter') : (await findTrack(id))?.title, 'knapsack');
 }
 
+export async function removeDownloads(ids: string[]): Promise<void> {
+  await db.downloads.bulkDelete(ids);
+  if (isNative) await JaskierNative.removeDownloads({ ids });
+}
+export const removeDownload = (id: string) => removeDownloads([id]);
+
+/** Free space for downloads in bytes, if the system tells. */
+export async function freeSpace(): Promise<number | undefined> {
+  if (isNative) return (await JaskierNative.getStorage()).free;
+  const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
+  return quota ? quota - (usage ?? 0) : undefined;
+}
 /** Keep the next few unheard chapters of chosen shows packed for the road. */
 export async function packAhead(podcastId: string): Promise<void> {
   const sub = await db.subs.get(podcastId);
@@ -336,7 +517,7 @@ export async function packAhead(podcastId: string): Promise<void> {
   const states = new Map((await db.states.where('podcastId').equals(podcastId).toArray()).map((s) => [s.id, s]));
   const eps = storyOrder((await db.episodes.where('podcastId').equals(podcastId).toArray()).filter((e) => e.kind === 'full' && !states.get(e.id)?.completed));
   const next = sub!.settings.order === 'newest' ? eps.slice(-want) : eps.slice(0, want);
-  for (const e of next) if (!(await db.downloads.get(e.id))) await download(toTrack(e, podcast));
+  await downloadMany(next.map((e) => toTrack(e, podcast)));
 }
 
 /* ----------------------------------------------------------------- native */
@@ -367,7 +548,7 @@ export function syncLedger(): Promise<void> {
       if (!track) continue;
       if (p.completed) {
         await completeTrack({ ...track, duration: p.duration || track.duration }, p.at);
-        await tidyDownload(track.id);
+        await tidyDownload(track);
         await packAhead(track.podcastId);
       } else await savePosition(track, p.position, p.duration, p.at);
     }
@@ -388,7 +569,10 @@ async function onNativeState(s: NativeState) {
     const at = queue.findIndex((t) => t.id === track.id);
     set({ queue: at >= 0 ? queue.slice(at + 1) : queue });
     void persistQueue();
+    rehearing = (await db.states.get(track.id))?.completed ? track.id : undefined;
     void present(track, await toNative(track, s.position));
+    // The Android player has moved on by itself. Without this it would run dry one day.
+    void topUp(track);
   }
   if (s.error && s.error !== get().error) complain('The tale was interrupted', s.error);
   set({
@@ -399,7 +583,9 @@ async function onNativeState(s: NativeState) {
     buffered: s.buffered,
     speed: s.speed,
     trimSilence: s.trimSilence,
-    boost: s.boost,
+    volume: s.volume,
+    adverts: s.adverts,
+    credits: s.credits,
     sleep: s.sleep,
     error: s.error,
   });
@@ -468,9 +654,12 @@ export async function briefNative(): Promise<void> {
   });
 }
 
+/** What changes how things are played, or what comes next. */
+const CARE = ['speed', 'trimSilence', 'volume', 'skipAds', 'skipCredits', 'autoAdvance', 'autoContinue'] as const;
+
 export async function startPlayer(): Promise<void> {
   const [record, now] = await Promise.all([db.queue.get('main'), getKV<Track | null>('now', null)]);
-  set({ queue: record && !record.deleted ? record.tracks : [], speed: settings().speed, trimSilence: settings().trimSilence, boost: settings().boost });
+  set({ queue: record && !record.deleted ? record.tracks : [], ...careOf({}) });
 
   if (isNative) {
     const tell = debounce(() => void briefWidget().catch(() => undefined), 5000);
@@ -485,16 +674,19 @@ export async function startPlayer(): Promise<void> {
   push();
   useSettings.subscribe((a, b) => {
     if (a.skipBack !== b.skipBack || a.skipForward !== b.skipForward) push();
-    if (!web && (a.autoAdvance !== b.autoAdvance || a.autoContinue !== b.autoContinue)) void changeQueue(get().queue);
+    if (CARE.some((k) => a[k] !== b[k])) void careChanged();
   });
 
   if (isNative) {
     await JaskierNative.addListener('feedsUpdated', ({ podcastIds }) => void gatherNews(podcastIds));
     await JaskierNative.addListener('state', (s) => void onNativeState(s));
     await JaskierNative.addListener('completed', () => void syncLedger());
+    await JaskierNative.addListener('skipped', told);
     await JaskierNative.addListener('download', (d) => {
-      void db.downloads.update(d.id, { status: d.status, progress: d.progress, bytes: d.bytes, total: d.total, reason: d.reason });
-      if (d.status === 'done') void findTrack(d.id).then((t) => say('Packed in your satchel', t?.title, 'knapsack'));
+      if (d.status === 'removed') return void db.downloads.delete(d.id);
+      void db.downloads.update(d.id, { status: d.status, progress: d.progress, bytes: d.bytes, total: d.total, reason: d.reason }).then(() => {
+        if (d.status === 'done') void parcelArrived(d.id);
+      });
     });
     setInterval(() => get().playing && void syncLedger(), 20000);
     await syncLedger();
@@ -504,9 +696,11 @@ export async function startPlayer(): Promise<void> {
     if (state.active) return onNativeState(state);
   }
   if (now && !get().track) {
-    const native = await toNative(now);
     if (web) await playTrack(now, { autoplay: false });
-    else void present(now, native);
+    else {
+      void present(now, await toNative(now));
+      void upcomingNative(now);
+    }
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "jaskier",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "A gamified, fantasy-themed podcast app. Quests, ranks and tavern tales for people who love audio drama.",
   "license": "MIT",

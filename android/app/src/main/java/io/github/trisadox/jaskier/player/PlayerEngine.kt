@@ -1,6 +1,5 @@
 package io.github.trisadox.jaskier.player
 
-import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -21,23 +20,30 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 import io.github.trisadox.jaskier.Hub
 import io.github.trisadox.jaskier.JaskierApp
 import io.github.trisadox.jaskier.USER_AGENT
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
- * The player and everything Jaskier adds to it: settings per track, where an episode ends, the sleep timer, listening
- * time and a queue that outlives the process. [PlaybackService] owns the only instance.
+ * The player and everything Jaskier adds to it: settings per track, leaving out adverts and credits, where an episode
+ * ends, the sleep timer, listening time and a queue that outlives the process. [PlaybackService] owns the only instance.
  */
 @MainThread
-class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = soundOnly(app)) {
+class PlayerEngine(private val app: JaskierApp) {
     /** What is known about the current run through one episode. */
     private class Run {
         /** Real length in seconds, 0 until the player knows it. */
@@ -47,6 +53,12 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         var touched = false
         var finished = false
         var refetched = false
+
+        /** Moments in adverts that somebody wants to hear after all. */
+        val spared = ArrayList<Double>()
+
+        /** Somebody wants to hear everything to the very end. */
+        var whole = false
     }
 
     val sources: DataSource.Factory = DefaultDataSource.Factory(
@@ -58,7 +70,8 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
             .setReadTimeoutMs(20_000),
     )
 
-    private val exo = createPlayer(renderers)
+    private val amplifier = Amplifier()
+    private val exo = createPlayer()
 
     /** What the media session controls: the player with podcast manners. */
     val player: Player = SessionPlayer()
@@ -72,7 +85,6 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         app.ledger.listen(track, System.currentTimeMillis(), seconds, content)
     }
     private val sleep = SleepTimer()
-    private val boost = Boost()
     private val reconnect = Reconnect(app, ::goOnAfterOutage)
 
     private var run = Run()
@@ -88,12 +100,14 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
 
     val track: Track? get() = exo.currentMediaItem?.track
 
+    /** What is known about the file that is playing. */
+    private val report: Lookout.Report? get() = (exo.currentManifest as? Lookout)?.report
+
     /** Whether a play/pause button should offer to pause. */
     val playing: Boolean get() = !ended && !Util.shouldShowPlayButton(exo)
 
     init {
         exo.addListener(Events())
-        boost.attach(exo.audioSessionId)
     }
 
     // Commands
@@ -138,27 +152,37 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
     fun next() {
         if (!exo.hasNextMediaItem()) return
         val goOn = exo.playWhenReady || ended || error != null
-        exo.seekToNextMediaItem()
+        advance()
         if (goOn) play()
     }
 
-    fun seekTo(position: Double) = exo.seekTo((position * 1000).toLong().coerceAtLeast(0))
+    /** With [listen] the advert or the credits at that position are played this time, whatever the settings say. */
+    fun seekTo(position: Double, listen: Boolean = false) {
+        if (listen) {
+            if (report?.advertAt(position) != null) run.spared += position
+            stopAt()?.let { if (position >= it - 1) run.whole = true }
+        }
+        exo.seekTo((position * 1000).toLong().coerceAtLeast(0))
+    }
 
     fun seekBy(delta: Double) {
         val target = max(0, exo.currentPosition + (delta * 1000).toLong())
         exo.seekTo(if (exo.duration == C.TIME_UNSET) target else min(target, exo.duration))
     }
 
-    fun setPlayback(speed: Double?, trimSilence: Boolean?, boost: Boolean?) {
+    fun setPlayback(speed: Double?, trimSilence: Boolean?, volume: Double?, skipAds: Boolean?, skipCredits: Boolean?) {
         val old = track ?: return
         val new = old.copy(
             speed = speed?.toFloat()?.coerceIn(Track.SPEEDS) ?: old.speed,
             trimSilence = trimSilence ?: old.trimSilence,
-            boost = boost ?: old.boost,
+            volume = volume?.toFloat()?.coerceIn(Track.VOLUMES) ?: old.volume,
+            skipAds = skipAds ?: old.skipAds,
+            skipCredits = skipCredits ?: old.skipCredits,
         )
         // Keeps the queue, and with it a later resumption, in line. The source stays the same, so nothing is heard.
         if (new != old) exo.replaceMediaItem(exo.currentMediaItemIndex, new.toMediaItem())
         apply(new)
+        tick()
         announce()
     }
 
@@ -205,7 +229,9 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
             buffered = exo.bufferedPosition / 1000.0,
             speed = exo.playbackParameters.speed,
             trimSilence = exo.skipSilenceEnabled,
-            boost = boost.enabled,
+            volume = amplifier.volume,
+            adverts = report?.adverts.orEmpty(),
+            credits = report?.credits,
             sleep = sleep,
             error = error,
         )
@@ -217,7 +243,6 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         main.removeCallbacksAndMessages(null)
         reconnect.cancel()
         saveLedger()
-        boost.release()
         exo.release()
     }
 
@@ -229,9 +254,9 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         settle()
         if (fellAsleep()) return
         val now = now()
+        if (passOver()) return schedule(now)
         if (exo.isPlaying) {
-            exo.volume = sleep.volume(now)
-            if (outroReached()) return finishEarly()
+            exo.volume = min(sleep.volume(now), fade())
             if (now - savedAt >= SAVE_EVERY_MS) save()
             if (now - publishedAt >= TICK_MS - SLACK_MS) publish(tick = true)
         }
@@ -245,26 +270,90 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
             wait = min(wait, if (fading) FADE_STEP_MS else if (exo.isPlaying) left - SleepTimer.FADE_MS else left)
         }
         val track = track
-        if (exo.isPlaying && track != null && track.skipOutro > 0 && run.length > 0) {
-            val left = track.endOf(run.length) * 1000 - exo.currentPosition
-            wait = min(wait, (left / exo.playbackParameters.speed).toLong())
+        if (exo.isPlaying && track != null) {
+            val here = exo.currentPosition
+            fun until(second: Double) = ((second * 1000 - here) / exo.playbackParameters.speed).toLong()
+            stopAt()?.let { stop ->
+                val left = until(stop)
+                wait = min(wait, if (left > FADE_MS) left - FADE_MS else min(left, FADE_STEP_MS))
+            }
+            if (track.skipAds) report?.nextAfter(here / 1000.0)?.let { wait = min(wait, until(it)) }
+            if (run.length > 0 && opening(exo.nextMediaItemIndex) != null) wait = min(wait, until(run.length - HANDOVER))
         }
-        if (wait < Long.MAX_VALUE) main.postDelayed(ticker, wait.coerceAtLeast(SLACK_MS))
+        if (wait < Long.MAX_VALUE) main.postDelayed(ticker, wait.coerceAtLeast(SOON_MS))
     }
 
-    private fun outroReached(): Boolean {
+    /** Leaves out what is not wanted. True when that moved the position. */
+    private fun passOver(): Boolean {
         val track = track ?: return false
-        return track.skipOutro > 0 && run.length > 0 && exo.currentPosition >= track.endOf(run.length) * 1000
+        val under = exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING
+        if (!under || !exo.playWhenReady || ended) return false
+        val here = exo.currentPosition / 1000.0
+        val stop = stopAt()
+        if (stop != null && here >= stop) {
+            Hub.tell { onSkipped(track, true, stop, run.length) }
+            finish()
+            return true
+        }
+        if (run.length > 0 && here >= run.length - HANDOVER && opening(exo.nextMediaItemIndex) != null) {
+            // The next episode begins with adverts. Going there by itself, the player would let a bit of them be heard.
+            finish()
+            return true
+        }
+        // Where nobody can jump, the attempt would begin all over again.
+        if (!track.skipAds || !exo.isCurrentMediaItemSeekable) return false
+        val advert = report?.advertAt(here) ?: return false
+        if (run.spared.any { it > advert.from - 1 && it < advert.to }) return false
+        Hub.tell { onSkipped(track, false, advert.from, advert.to) }
+        if (run.length > 0 && advert.to > run.length - 1) finish() else exo.seekTo((after(advert, track) * 1000).toLong())
+        return true
     }
 
-    /** Only the outro is left: the episode counts as finished and the next one begins. */
-    private fun finishEarly() {
+    /** The intro that is to be skipped as well begins after the adverts. */
+    private fun after(advert: Scout.Span, track: Track): Double {
+        val opens = advert.from < 1 && track.startAt <= 0 && exo.currentPosition / 1000.0 <= track.skipIntro + 1
+        return advert.to + if (opens) track.skipIntro else 0.0
+    }
+
+    /** Where the episode is over for this listener, or null when it is to be heard to its end. */
+    private fun stopAt(): Double? {
+        val track = track ?: return null
+        if (run.whole) return null
+        if (track.skipCredits) report?.credits?.let { return it }
+        // Whatever the host put behind the show does not belong to its outro.
+        val end = report?.end ?: run.length
+        return if (track.skipOutro > 0 && end > 0) track.endOf(end).takeIf { it < end } else null
+    }
+
+    /** The last moment before the credits fades away. */
+    private fun fade(): Float {
+        val stop = stopAt() ?: return 1f
+        val left = stop * 1000 - exo.currentPosition
+        return if (left in 0.0..FADE_MS.toDouble()) sqrt(left / FADE_MS).toFloat() else 1f
+    }
+
+    /** The episode counts as finished and the next one begins. */
+    fun finish() {
         complete(track, run.length)
         if (sleep.episodeEnded()) exo.pause()
         followSleep()
-        if (exo.hasNextMediaItem()) exo.seekToNextMediaItem() else endQueue()
+        if (exo.hasNextMediaItem()) advance() else endQueue()
     }
 
+    /** Goes on to the next episode, past the adverts that it opens with. */
+    private fun advance() {
+        val next = exo.nextMediaItemIndex
+        val start = opening(next)
+        if (start == null) exo.seekToNextMediaItem() else exo.seekTo(next, (start * 1000).toLong())
+    }
+
+    /** Where to begin in a queued episode that is known to open with adverts, or null when there is nothing to skip. */
+    private fun opening(index: Int): Double? {
+        if (index == C.INDEX_UNSET) return null
+        val track = exo.getMediaItemAt(index).track?.takeIf { it.skipAds && it.startAt <= 0 } ?: return null
+        val window = exo.currentTimeline.getWindow(index, Timeline.Window()).takeIf { it.isSeekable } ?: return null
+        return window.lookout?.report?.advertAt(track.skipIntro)?.let { it.to + if (it.from < 1) track.skipIntro else 0.0 }
+    }
     private fun endQueue() {
         ended = true
         exo.pause()
@@ -290,7 +379,7 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
     /** Lets the player itself stop after the last episode, so that not even a breath of the next one is heard. */
     private fun followSleep() {
         exo.pauseAtEndOfMediaItems = sleep.lastEpisode
-        exo.volume = sleep.volume(now())
+        exo.volume = min(sleep.volume(now()), fade())
         schedule(now())
     }
 
@@ -368,7 +457,7 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
     private fun apply(track: Track) {
         exo.playbackParameters = PlaybackParameters(track.speed)
         exo.skipSilenceEnabled = track.trimSilence
-        boost.enabled = track.boost
+        amplifier.volume = track.volume
     }
 
     // News
@@ -473,8 +562,6 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
             meter.speed = playbackParameters.speed
         }
 
-        override fun onAudioSessionIdChanged(audioSessionId: Int) = boost.attach(audioSessionId)
-
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             // Not the moment to measure listening: when the queue changed, the position already belongs to another
             // track, and the callback that says so comes later.
@@ -540,23 +627,31 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         }
     }
 
-    private fun createPlayer(renderers: RenderersFactory): ExoPlayer {
+    private fun createPlayer(): ExoPlayer {
         val speech = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
             .build()
         // Load speech in long bursts, which lets the radio sleep in between and bridges tunnels, and keep the last
-        // minute so that skipping back is instant. The default size limit still caps the memory at 13 MB.
+        // minute so that skipping back is instant. Adverts are only recognised once something longer follows them, so
+        // it has to be well ahead. The size is enough for ten minutes at any usual bit rate.
         val buffers = DefaultLoadControl.Builder()
-            .setBufferDurationsMsForStreaming(120_000, 600_000, 1_500, 4_000)
+            .setBufferDurationsMsForStreaming(330_000, 600_000, 1_500, 4_000)
+            .setTargetBufferBytes(26 * 1024 * 1024)
             .setBackBuffer(60_000, false)
             .build()
         val steps = SkipSteps.load(app)
-        return ExoPlayer.Builder(app, renderers, TrackSourceFactory(sources, app.downloads::fileFor))
+        // Video podcasts are listened to as well; without a video renderer their pictures cost nothing.
+        val renderers = RenderersFactory { handler, _, listener, _, _ ->
+            val sink = DefaultAudioSink.Builder(app).setAudioProcessors(arrayOf(amplifier)).build()
+            arrayOf(MediaCodecAudioRenderer(app, MediaCodecSelector.DEFAULT, true, handler, listener, sink))
+        }
+        val tracks = TrackSourceFactory(sources, app.downloads::fileFor) { main.post(::tick) }
+        return ExoPlayer.Builder(app, renderers, tracks)
             .setAudioAttributes(speech, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setLoadControl(buffers)
+            .setLoadControl(Patience(buffers))
             .setSeekBackIncrementMs(steps.back * 1000L)
             .setSeekForwardIncrementMs(steps.forward * 1000L)
             .build()
@@ -566,13 +661,58 @@ class PlayerEngine(private val app: JaskierApp, renderers: RenderersFactory = so
         const val TAG = "JaskierPlayer"
         const val TICK_MS = 1_000L
         const val SLACK_MS = 50L
-        const val FADE_STEP_MS = 100L
+        const val SOON_MS = 5L
+        const val FADE_MS = 700L
+        const val FADE_STEP_MS = 60L
         const val SAVE_EVERY_MS = 10_000L
 
-        /** Video podcasts are listened to as well; without a video renderer their pictures cost nothing. */
-        fun soundOnly(context: Context) = RenderersFactory { handler, _, listener, _, _ ->
-            val sink = DefaultAudioSink.Builder(context).build()
-            arrayOf(MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, true, handler, listener, sink))
-        }
+        /** Seconds before the end of an episode at which the next one is started by hand. */
+        const val HANDOVER = 0.08
+    }
+}
+
+/**
+ * Lets an episode begin a little later when it may open with adverts: until that is clear, which takes about two
+ * minutes of its sound, or patience runs out.
+ */
+private class Patience(private val usual: LoadControl) : LoadControl {
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
+        usual.shouldStartPlayback(parameters) && !worthWaiting(parameters)
+
+    private fun worthWaiting(now: LoadControl.Parameters): Boolean {
+        val period = now.timeline.getPeriodByUid(now.mediaPeriodId.periodUid, Timeline.Period())
+        val window = now.timeline.getWindow(period.windowIndex, Timeline.Window())
+        val track = window.mediaItem.track ?: return false
+        val lookout = window.lookout ?: return false
+        val position = now.playbackPositionUs / 1e6
+        if (now.rebuffering || !track.skipAds || position > track.skipIntro + 1) return false
+        // An advert that is known already is about to be skipped by the main thread.
+        if (lookout.report.knows(position) && lookout.report.advertAt(position) == null) return false
+        val time = SystemClock.elapsedRealtime()
+        if (lookout.askedAt == 0L) lookout.askedAt = time
+        return time - lookout.askedAt < LONGEST_MS
+    }
+
+    override fun onPrepared(playerId: PlayerId) = usual.onPrepared(playerId)
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters,
+        trackGroups: TrackGroupArray,
+        trackSelections: Array<out ExoTrackSelection?>,
+    ) = usual.onTracksSelected(parameters, trackGroups, trackSelections)
+    override fun onStopped(playerId: PlayerId) = usual.onStopped(playerId)
+    override fun onReleased(playerId: PlayerId) = usual.onReleased(playerId)
+    override fun getAllocator(playerId: PlayerId): Allocator = usual.getAllocator(playerId)
+    override fun getBackBufferDurationUs(playerId: PlayerId) = usual.getBackBufferDurationUs(playerId)
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId) = usual.retainBackBufferFromKeyframe(playerId)
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters) = usual.shouldContinueLoading(parameters)
+    override fun shouldContinuePreloading(
+        playerId: PlayerId,
+        timeline: Timeline,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+        bufferedDurationUs: Long,
+    ) = usual.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+
+    private companion object {
+        const val LONGEST_MS = 6_000L
     }
 }

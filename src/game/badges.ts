@@ -16,6 +16,8 @@ export interface HeroStats {
   relistens: number;
   bookmarks: number;
   playlists: number;
+  /** Lists of three shows or more that others may see. */
+  questlines: number;
   bounties: number;
   festivals: number;
   festivalQuests: number;
@@ -119,6 +121,7 @@ export const BADGES: Badge[] = [
     ['share-25', 'Town crier', 'megaphone', 'rare', 'Share podcasts 25 times', 'Half the province listens because of you.', 25, (s) => s.shares],
     ['review-1', 'A critic is born', 'quill-ink', 'common', 'Write a review', 'You had thoughts. Correct ones.', 1, (s) => s.reviews],
     ['review-10', 'Feared in three guildhalls', 'scroll-quill', 'rare', 'Write 10 reviews', 'Playwrights go quiet when you sit down.', 10, (s) => s.reviews],
+    ['questline-1', 'Loremaster', 'treasure-map', 'uncommon', 'Gather three shows into a questline for others to see', 'You did not just hear the stories. You drew the map.', 1, (s) => s.questlines],
     ['thread-1', 'Stood on a table', 'table', 'common', 'Start a tale in the tavern', 'Everyone turned. You kept going.', 1, (s) => s.threads],
     ['reply-20', 'Good company', 'beer-stein', 'uncommon', 'Reply 20 times in the tavern', 'They save you the seat by the fire.', 20, (s) => s.replies],
     ['raven-1', 'Ravenmaster', 'raven', 'common', 'Send your first raven', 'It came back smug.', 1, (s) => s.messages],

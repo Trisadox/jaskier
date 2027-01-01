@@ -87,9 +87,12 @@ export function loadCatalog(): Promise<Catalog> {
   return catalogOnce;
 }
 
+/** The website carries the catalogue; the app asks there for whatever is not built in. */
+export const inCatalog = (path: string) => (isNative ? `${SITE}catalog/${path}` : asset(`catalog/${path}`));
+
 async function catalogShow(id: string): Promise<ParsedFeed | undefined> {
   try {
-    return await fetchJson<ParsedFeed>(isNative ? `${SITE}catalog/shows/${id}.json` : asset(`catalog/shows/${id}.json`), 15000);
+    return await fetchJson<ParsedFeed>(inCatalog(`shows/${id}.json`), 15000);
   } catch {
     return undefined;
   }

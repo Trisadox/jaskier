@@ -709,7 +709,13 @@ hr,
   border-color: transparent;
   font-weight: 700;
 }
-[data-skin='skin-table'] :is(.chip[aria-pressed='true'], .chip.on) {
+.parchment .chip {
+  background: rgba(255, 246, 220, 0.42);
+}
+.parchment .chip:is([aria-pressed='true'], .on) {
+  background: linear-gradient(var(--gold), var(--gold-2));
+}
+:is([data-skin='skin-table'], .parchment) .chip:is([aria-pressed='true'], .on) {
   color: #fff3df;
 }
 .tag {
@@ -817,8 +823,11 @@ hr,
   --sheet: url('../assets/parchment-wide.webp');
 }
 @media (min-width: 720px) {
-  .parchment.showhead {
+  .parchment:is(.showhead, .qhead) {
     --sheet: url('../assets/parchment-wide.webp');
+  }
+  .parchment.qhead {
+    padding-inline: 44px;
   }
 }
 .nail {
@@ -1760,6 +1769,158 @@ input[type='range']::-moz-range-thumb {
   font: 700 0.92rem/1 var(--ui);
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+
+/* What the scrubber knows about the recording. */
+.span {
+  position: absolute;
+  top: 9px;
+  width: 2px;
+  height: 8px;
+  background: var(--gold-2);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.span.advert {
+  min-width: 3px;
+  background: #a42a23;
+  opacity: 0.9;
+}
+.span.credits {
+  width: auto;
+  background: repeating-linear-gradient(120deg, var(--bg) 0 3px, transparent 3px 6px);
+  opacity: 0.75;
+}
+.nextline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0 auto;
+}
+.nextline .uico {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* ------------------------------------------------------------ questlines */
+.qcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 18px 14px;
+}
+.qcard {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+}
+.qcard > b {
+  font: 400 1.16rem/1.12 var(--head);
+}
+.qcard .covers {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  aspect-ratio: 1;
+  overflow: hidden;
+  place-items: center;
+  border: 2px solid #24140a;
+  border-radius: 4px;
+  background: var(--panel-2);
+  box-shadow:
+    0 0 0 1px var(--line),
+    5px 5px 0 -1px var(--panel-2),
+    5px 5px 0 0 var(--line),
+    0 8px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s;
+}
+.qcard:hover .covers {
+  transform: translateY(-3px);
+}
+.qcard .covers img,
+.qcard .covers > span {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.qcard .covers.n0,
+.qcard .covers.n1 {
+  grid-template-columns: 1fr;
+}
+.qcard .covers.n3 > :first-child {
+  grid-row: span 2;
+}
+.qcard .covers .ico {
+  width: 46%;
+  height: 46%;
+  color: var(--gold);
+}
+.qhead h1 {
+  font: 400 clamp(1.5rem, 5vw, 2.3rem)/1.06 var(--head);
+}
+.qhead .input,
+.qhead .area {
+  background: rgba(255, 246, 220, 0.42);
+  border-color: rgba(70, 42, 15, 0.28);
+  color: var(--ink);
+}
+.qhead .area {
+  min-height: 74px;
+  field-sizing: content;
+}
+.qhead .title {
+  font: 400 clamp(1.3rem, 5vw, 2rem)/1.15 var(--head);
+  text-shadow: none;
+  resize: none;
+  field-sizing: content;
+}
+.qhead .iconbtn {
+  color: var(--ink);
+}
+.qhead .emblem {
+  flex: none;
+  width: clamp(46px, 13vw, 62px);
+  height: clamp(46px, 13vw, 62px);
+}
+.qhead .emblem .ico {
+  width: 80%;
+  height: 80%;
+}
+.qrow {
+  grid-template: 'no art text acts' / auto auto minmax(0, 1fr) auto;
+}
+.qrow:has(.why) {
+  grid-template: 'no art text acts' 'no art why acts' / auto auto minmax(0, 1fr) auto;
+  row-gap: 5px;
+}
+.qrow > .no {
+  grid-area: no;
+  width: 26px;
+}
+.qrow > a {
+  grid-area: art;
+}
+.qrow > .grow {
+  grid-area: text;
+}
+.qrow > .acts {
+  grid-area: acts;
+}
+.qrow > .why {
+  grid-area: why;
+  min-height: 34px;
+  padding: 4px 9px;
+  font: 400 0.95rem/1.3 var(--ui);
+}
+@media (max-width: 719px) {
+  .qrow:has(.why) {
+    grid-template: 'no art text text' 'why why why acts' / auto auto minmax(0, 1fr) auto;
+  }
 }
 
 /* ------------------------------------------------- toasts and ceremonies */

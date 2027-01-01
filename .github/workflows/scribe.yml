@@ -1,0 +1,70 @@
+name: Scribe
+
+# Listens to the endings of new chapters and notes where the story is over, so that the app can skip the credits.
+# The notes are kept on the branch "marks". The website picks them up when it is rebuilt later in the night.
+
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: For how many minutes to listen
+        default: '100'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scribe
+
+env:
+  LLAMA: b13837
+
+jobs:
+  listen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: marks
+          path: marks
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        id: models
+        with:
+          path: models
+          key: scribe-models-1-b13837
+      - name: Fetch the models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p models && cd models
+          get() { curl -sSfL --retry 3 -o "$1" "$2" && echo "$3  $1" | sha256sum -c; }
+          get ear.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+          get judge-1.gguf https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785
+          get judge-2.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+          get llama.tar.gz "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-x64.tar.gz" 48f38fdb05d9a7e254c964e8512859e51a319608142fdfeba648a1df0e116be7
+          mkdir llama && tar -xzf llama.tar.gz -C llama --strip-components=1 && rm llama.tar.gz
+      - run: npm ci --prefix scripts/scribe
+      - name: Listen
+        env:
+          WHISPER: models/ear.bin
+          JUDGES: http://127.0.0.1:8099,http://127.0.0.1:8098
+          HANDS: 2
+        run: |
+          for n in 1 2; do
+            LD_LIBRARY_PATH=models/llama models/llama/llama-server -m "models/judge-$n.gguf" -c 12288 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
+          done
+          node scripts/scribe/scribe.mjs --out marks/marks --minutes "${{ inputs.minutes || '100' }}" || { tail -n 30 judge-*.log; exit 1; }
+      - name: Keep the notes
+        if: always()
+        working-directory: marks
+        run: |
+          git add marks
+          git diff --cached --quiet && exit 0
+          git -c user.name='The scribe' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Notes of $(date -u +%F)"
+          git push -q

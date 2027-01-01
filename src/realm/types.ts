@@ -1,6 +1,6 @@
 import type { Collection } from '../lib/db';
 import type { Proof } from '../lib/links';
-import type { Avatar, PodcastRef, Profile, Track } from '../lib/types';
+import type { Avatar, PodcastRef, Profile, Questline, QuestlineShow, Track } from '../lib/types';
 
 /** Where accounts, tavern talk and sync live. Pages only ever speak to this interface. */
 
@@ -113,7 +113,23 @@ export interface WallNote {
   mine: boolean;
 }
 
-export type PostKind = 'thread' | 'reply' | 'review' | 'wall' | 'message' | 'profile';
+/** A questline as others see it. */
+export interface SharedQuestline {
+  id: string;
+  author: Person;
+  name: string;
+  about: string;
+  icon: string;
+  shows: QuestlineShow[];
+  visibility: Questline['visibility'];
+  at: number;
+  cheers: number;
+  cheered: boolean;
+  mine: boolean;
+}
+
+export type PostKind = 'thread' | 'reply' | 'review' | 'wall' | 'message' | 'profile' | 'questline';
+export type CheerKind = 'thread' | 'reply' | 'review' | 'questline';
 
 export interface NewThread {
   board: string;
@@ -175,13 +191,20 @@ export interface Realm {
   thread: (id: string) => Promise<{ thread: Thread; replies: Reply[] } | null>;
   openThread: (t: NewThread) => Promise<string>;
   reply: (thread: string, text: string) => Promise<void>;
-  cheer: (kind: 'thread' | 'reply' | 'review', id: string, on: boolean) => Promise<void>;
+  cheer: (kind: CheerKind, id: string, on: boolean) => Promise<void>;
   removePost: (kind: PostKind, id: string) => Promise<void>;
   report: (kind: PostKind, id: string, reason: string) => Promise<void>;
   watchThread: (id: string, fn: () => void) => () => void;
 
   reviews: (q: { podcastId?: string; author?: string }) => Promise<Review[]>;
   saveReview: (podcast: PodcastRef, stars: number, text: string) => Promise<void>;
+
+  /**
+   * What others may see: of one hero, with one show in it, or the favourites of everybody. Questlines are written like
+   * any other record that syncs, so there is nothing here to save them with.
+   */
+  questlines: (q: { author?: string; podcastId?: string }) => Promise<SharedQuestline[]>;
+  questline: (id: string) => Promise<SharedQuestline | null>;
 
   conversations: () => Promise<Conversation[]>;
   messages: (conversation: string) => Promise<Message[]>;

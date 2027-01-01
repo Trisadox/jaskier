@@ -27,6 +27,7 @@ export function Toasts() {
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
             onClick={() => {
               if (t.to) location.hash = `#${t.to}`;
+              t.act?.run();
               ui().dismiss(t.id);
             }}
           >
@@ -38,6 +39,7 @@ export function Toasts() {
             <span className="gain">
               {t.xp ? <div>+{fmtNum(t.xp)} XP</div> : null}
               {t.coins ? <div>+{fmtNum(t.coins)} crowns</div> : null}
+              {t.act && <div>{t.act.label}</div>}
             </span>
           </motion.button>
         ))}

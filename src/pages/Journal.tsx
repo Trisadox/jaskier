@@ -4,16 +4,18 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { alive, db, erase, save } from '../lib/db';
 import { refOf, storyOrder, toTrack } from '../lib/directory';
 import { isNative } from '../lib/http';
+import { holds } from '../lib/questlines';
 import { refreshAll } from '../lib/subs';
 import type { EpisodeState, Playlist, Subscription, Track } from '../lib/types';
 import { dayKey, fmtBytes, fmtClock, fmtDate, fmtSpan, plural } from '../lib/util';
-import { enqueueMany, newId, playTrack, removeDownload } from '../player/store';
-import { Art, Danger, Empty, Icon, Section, Ui } from '../ui/bits';
+import { enqueueMany, newId, playTrack, removeDownload, removeDownloads } from '../player/store';
+import { Art, Danger, Empty, Icon, Jotting, Section, Ui } from '../ui/bits';
 import { ShowCard, TrackRow } from '../ui/cards';
 import { useFreshCounts, useSubs } from '../ui/hooks';
 import { useNames } from '../ui/names';
 import { QueueList } from '../ui/player';
 import { complain, say } from '../ui/store';
+import { MyQuestlines, QuestlineFilter, useQuestlines } from './Questline';
 
 type SortKey = 'fresh' | 'recent' | 'name' | 'accepted' | 'near';
 
@@ -23,6 +25,7 @@ function Quests() {
   const fresh = useFreshCounts();
   const [sort, setSort] = useState<SortKey>('recent');
   const [folder, setFolder] = useState<string>();
+  const lists = useQuestlines() ?? [];
   const [busy, setBusy] = useState(false);
   const progress = useLiveQuery(async () => {
     const out = new Map<string, { heard: number; total: number; last: number }>();
@@ -49,7 +52,7 @@ function Quests() {
         </div>
       </Empty>
     );
-  const folders = [...new Set(subs.map((s) => s.folder).filter((f): f is string => !!f))].sort();
+  const line = lists.find((q) => q.id === folder);
   const part = (id: string) => {
     const p = progress?.get(id);
     return p?.total ? p.heard / p.total : 0;
@@ -61,7 +64,7 @@ function Quests() {
     accepted: (a, b) => b.acceptedAt - a.acceptedAt,
     near: (a, b) => (part(b.id) === 1 ? -1 : part(b.id)) - (part(a.id) === 1 ? -1 : part(a.id)),
   };
-  const list = subs.filter((s) => !folder || s.folder === folder).sort(sorters[sort]);
+  const list = subs.filter((s) => !line || holds(line, s.id)).sort(sorters[sort]);
   return (
     <>
       <div className="row wrap" style={{ marginBottom: 14 }}>
@@ -72,14 +75,6 @@ function Quests() {
           <option value="name">Name</option>
           <option value="accepted">Date accepted</option>
         </select>
-        {folders.length > 0 && (
-          <select className="select" style={{ width: 'auto' }} value={folder ?? ''} onChange={(e) => setFolder(e.target.value || undefined)} aria-label="Folder">
-            <option value="">Every folder</option>
-            {folders.map((f) => (
-              <option key={f}>{f}</option>
-            ))}
-          </select>
-        )}
         <span className="grow" />
         <button
           className="btn ghost small"
@@ -95,6 +90,7 @@ function Quests() {
           {busy ? 'Asking the couriers' : 'Check for new chapters'}
         </button>
       </div>
+      <QuestlineFilter value={line?.id} set={setFolder} lists={lists.filter((q) => subs.some((s) => holds(q, s.id)))} />
       <div className="grid-shows">
         {list.map((s) => {
           const p = progress?.get(s.id);
@@ -190,7 +186,7 @@ function Satchel() {
         <span>
           {plural(rows.length, 'chapter')}, {fmtBytes(total)}
         </span>
-        <Danger ask="Empty the satchel?" onYes={() => void Promise.all(rows.map((r) => removeDownload(r.d.id)))}>
+        <Danger ask="Empty the satchel?" onYes={() => void removeDownloads(rows.map((r) => r.d.id))}>
           Remove all
         </Danger>
       </div>
@@ -353,7 +349,7 @@ export function ListPage() {
           <Ui name="left" />
           All songbooks
         </Link>
-        <input className="input title" style={{ background: 'none', border: 0, padding: 0 }} maxLength={60} defaultValue={list.name} onBlur={(e) => e.target.value.trim() && void put({ name: e.target.value.trim() })} aria-label="Playlist name" />
+        <Jotting className="input title" style={{ background: 'none', border: 0, padding: 0 }} maxLength={60} required value={list.name} save={(name) => void put({ name })} aria-label="Playlist name" />
         <div className="row wrap">
           <button className="btn primary" disabled={!list.tracks.length} onClick={() => void playTrack(list.tracks[0]).then(() => enqueueMany(list.tracks.slice(1)))}>
             <Ui name="play" />
@@ -411,6 +407,7 @@ export function JournalPage() {
   const tab = params.get('tab') ?? 'quests';
   const tabs: [string, string][] = [
     ['quests', names('quests')],
+    ['questlines', names('questlines')],
     ['next', 'Next chapters'],
     ['road', names('road')],
     ['satchel', names('satchel')],
@@ -431,6 +428,7 @@ export function JournalPage() {
         ))}
       </div>
       {tab === 'quests' && <Quests />}
+      {tab === 'questlines' && <MyQuestlines />}
       {tab === 'next' && <NextChapters />}
       {tab === 'road' && <QueueList />}
       {tab === 'satchel' && <Satchel />}

@@ -71,5 +71,5 @@ internal fun QueueStore.Saved.state(heard: Ledger.Position?) = PlayerState(
     duration = current.duration,
     speed = current.speed,
     trimSilence = current.trimSilence,
-    boost = current.boost,
+    volume = current.volume,
 )

@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { type CSSProperties, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, type CSSProperties, type InputHTMLAttributes, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import type { Rank, Standing } from '../game/ranks';
@@ -48,6 +48,7 @@ const UI_PATHS: Record<string, ReactNode> = {
   send: <path d="M4 12L20 4l-6 16-3-7z" />,
   gear: <path d="M12 15.200a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400zM12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M18.400 5.600l-1.800 1.800M7.400 16.600l-1.800 1.800" />,
   flag: <path d="M6 21V4h11l-2 4 2 4H6" />,
+  cut: <path d="M8.500 8.500L20 18M8.500 15.500L20 6M6 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 20a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z" />,
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
   bolt: <path d="M13 3L5 14h6l-1 7 8-11h-6z" />,
   wave: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" />,
@@ -228,7 +229,7 @@ export function Prose({ text }: { text: string }) {
         const route = shared?.[1] ? `/podcast/a${shared[1]}` : shared?.[2];
         return route ? (
           <Link key={`${k}-${j}`} to={route}>
-            a Jaskier quest
+            {route.startsWith('/questline/') ? 'a questline' : 'a Jaskier quest'}
           </Link>
         ) : (
           <a key={`${k}-${j}`} href={bit} target="_blank" rel="noopener noreferrer nofollow ugc">
@@ -314,6 +315,58 @@ export const Empty = ({ icon, title, children }: { icon: string; title: string; 
     {children}
   </div>
 );
+
+/**
+ * A field that saves what is jotted down in it: after a moment, when it is left for another one, and when the whole
+ * page is left, which does not count as leaving the field. One that is `required` goes back to what it said when emptied.
+ */
+export function Jotting({
+  value,
+  save,
+  rows,
+  required,
+  ...rest
+}: { value: string; save: (text: string) => void; rows?: number; required?: boolean } & Pick<InputHTMLAttributes<HTMLElement>, 'className' | 'style' | 'placeholder' | 'aria-label'> & { maxLength: number }) {
+  const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const text = useRef(value);
+  const saved = useRef(value);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const put = useRef(save);
+  const keep = () => {
+    clearTimeout(pause.current);
+    const now = text.current.trim();
+    if (now === saved.current || (required && !now)) return;
+    saved.current = now;
+    put.current(now);
+  };
+  useEffect(() => {
+    put.current = save;
+  });
+  useEffect(() => keep, []);
+  useEffect(() => {
+    // It was changed elsewhere. Whoever is writing here has the last word.
+    if (value === saved.current) return;
+    saved.current = value;
+    if (!field.current || document.activeElement === field.current) return;
+    field.current.value = text.current = value;
+  }, [value]);
+  const props = {
+    ...rest,
+    ref: field,
+    defaultValue: value,
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      text.current = e.target.value;
+      clearTimeout(pause.current);
+      pause.current = setTimeout(keep, 900);
+    },
+    onBlur: () => {
+      keep();
+      if (required && !text.current.trim() && field.current) field.current.value = text.current = saved.current;
+    },
+  };
+  // A heading may wrap, but it stays one line.
+  return rows ? <textarea {...props} rows={rows} onKeyDown={(e) => rows === 1 && e.key === 'Enter' && (e.preventDefault(), e.currentTarget.blur())} /> : <input {...props} />;
+}
 
 export const Switch = ({ on, set, title, hint, disabled }: { on: boolean; set: (v: boolean) => void; title: string; hint?: string; disabled?: boolean }) => (
   <label className="switch" style={disabled ? { opacity: 0.55 } : undefined}>

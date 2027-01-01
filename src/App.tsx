@@ -8,7 +8,7 @@ import { pathOf } from './lib/links';
 import { useSettings } from './lib/settings';
 import { refreshAll } from './lib/subs';
 import { fmtNum } from './lib/util';
-import { gatherNews, syncLedger, usePlayer } from './player/store';
+import { gatherNews, refreshDownloads, syncLedger, usePlayer } from './player/store';
 import { openLetter, useRealm } from './realm';
 import { Empty, Icon, RankTag, XpBar } from './ui/bits';
 import { Ceremonies, Toasts } from './ui/ceremony';
@@ -22,6 +22,7 @@ import { Board } from './pages/Board';
 import { Explore } from './pages/Explore';
 import { EpisodePage, PodcastPage } from './pages/Podcast';
 import { JournalPage, ListPage } from './pages/Journal';
+import { QuestlinePage } from './pages/Questline';
 import { AccountPage } from './pages/Account';
 import { DownloadPage, PrivacyPage, SettingsPage, WelcomePage } from './pages/Settings';
 
@@ -239,6 +240,7 @@ function useHardware() {
       CapApp.addListener('appStateChange', ({ isActive }) => {
         if (!isActive) return;
         void gatherNews();
+        void refreshDownloads();
         void syncLedger().then(() => refreshAll());
       }),
     ];
@@ -274,6 +276,7 @@ function Shell() {
           <Route path="/podcast/:ref/:episode" element={<EpisodePage />} />
           <Route path="/journal" element={<JournalPage />} />
           <Route path="/list/:id" element={<ListPage />} />
+          <Route path="/questline/:id" element={<QuestlinePage />} />
           <Route path="/tavern" element={<TavernPage />} />
           <Route path="/tavern/thread/:id" element={<ThreadPage />} />
           <Route path="/tavern/:board" element={<BoardPage />} />
