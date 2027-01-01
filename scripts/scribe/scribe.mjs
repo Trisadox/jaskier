@@ -136,7 +136,9 @@ async function listen(show, episode, seconds) {
   };
   const lines = tidy(await hear(own, Number(process.env.THREADS) || undefined));
   if (lines.length < 2) return { lines: [], said: [] };
-  const said = await Promise.all(JUDGES.map((j) => judge(j, show.title, episode.title, lines)));
+  // One after the other. Without a graphics card each of them needs the whole machine.
+  const said = [];
+  for (const server of JUDGES) said.push(await judge(server, show.title, episode.title, lines));
   // Whichever line it will be in the end, note where one would have to stop before it.
   const prints = fingerprints(tail);
   const end = parts.at(-1).to;
@@ -231,10 +233,12 @@ const started = Date.now();
 async function hand() {
   for (let job; Date.now() < deadline && (job = todo.shift()); ) {
     const { show, episode } = job;
+    const began = Date.now();
     try {
       show.drafts[episode.id] = NEVER.has(show.title) ? { lines: [], said: [] } : await draft(show, episode);
       tally.heard++;
       dirty.add(show);
+      if (process.env.CI) console.log(`${show.title}: ${episode.title}: ${((Date.now() - began) / 60e3).toFixed(1)} min`);
     } catch (e) {
       tally.failed++;
       console.warn(`${show.title}: ${episode.title}: ${e.message}`);

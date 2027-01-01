@@ -54,10 +54,10 @@ jobs:
         env:
           WHISPER: models/ear.bin
           JUDGES: http://127.0.0.1:8099,http://127.0.0.1:8098
-          HANDS: 2
+          HANDS: 1 # two would only wait for each other on a machine this small
         run: |
           for n in 1 2; do
-            LD_LIBRARY_PATH=models/llama models/llama/llama-server -m "models/judge-$n.gguf" -c 12288 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
+            LD_LIBRARY_PATH=models/llama models/llama/llama-server -m "models/judge-$n.gguf" -c 8192 -np 1 --host 127.0.0.1 --port $((8100 - n)) --no-webui > "judge-$n.log" 2>&1 &
           done
           node scripts/scribe/scribe.mjs --out marks/marks --minutes "${{ inputs.minutes || '100' }}" || { tail -n 30 judge-*.log; exit 1; }
       - name: Keep the notes
